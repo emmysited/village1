@@ -1,0 +1,1034 @@
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import {
+  AlertCircle,
+  ArrowLeft,
+  Camera,
+  Check,
+  CheckCircle2,
+  Fingerprint,
+  Loader2,
+  RotateCcw,
+  Save,
+  Trash2,
+} from 'lucide-react';
+import { supabase, uploadTelegramFile } from '../lib/supabase';
+import {
+  createEmptyResidentForm,
+  formValuesToPayload,
+  residentToFormValues,
+  type Resident,
+  type ResidentFormValues,
+  type ResidentialStatus,
+} from '../types/register';
+import { TelegramImage } from './TelegramImage';
+
+interface ResidentFormViewProps {
+  initialResident?: Resident | null;
+  onSaved: (savedResident?: Resident) => void;
+  onBack: () => void;
+}
+
+const RESIDENTIAL_OPTIONS: Exclude<ResidentialStatus, ''>[] = [
+  'Ownership',
+  'Tenant',
+  'Working Resident',
+];
+
+export function ResidentFormView({
+  initialResident,
+  onSaved,
+  onBack,
+}: ResidentFormViewProps) {
+  const isEditing = Boolean(initialResident?.id);
+
+  const [values, setValues] = useState<ResidentFormValues>(() =>
+    initialResident ? residentToFormValues(initialResident) : createEmptyResidentForm()
+  );
+
+  const [photoPreviewUrl, setPhotoPreviewUrl] = useState<string | null>(null);
+  const [thumbPreviewUrl, setThumbPreviewUrl] = useState<string | null>(null);
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [uploadingThumb, setUploadingThumb] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [savedNotice, setSavedNotice] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  const photoInputRef = useRef<HTMLInputElement | null>(null);
+  const thumbInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    setValues(initialResident ? residentToFormValues(initialResident) : createEmptyResidentForm());
+    setPhotoPreviewUrl(null);
+    setThumbPreviewUrl(null);
+    setSavedNotice(false);
+    setErrorMessage(null);
+  }, [initialResident]);
+
+  useEffect(() => {
+    return () => {
+      if (photoPreviewUrl) URL.revokeObjectURL(photoPreviewUrl);
+    };
+  }, [photoPreviewUrl]);
+
+  useEffect(() => {
+    return () => {
+      if (thumbPreviewUrl) URL.revokeObjectURL(thumbPreviewUrl);
+    };
+  }, [thumbPreviewUrl]);
+
+  function updateField<K extends keyof ResidentFormValues>(field: K, value: ResidentFormValues[K]) {
+    setValues((prev) => ({ ...prev, [field]: value }));
+    if (savedNotice) setSavedNotice(false);
+  }
+
+  function handleDobChange(dob: string) {
+    setValues((prev) => {
+      const next = { ...prev, date_of_birth: dob };
+      if (dob && !prev.age.trim()) {
+        const birthDate = new Date(dob);
+        if (!Number.isNaN(birthDate.getTime())) {
+          const today = new Date();
+          let age = today.getFullYear() - birthDate.getFullYear();
+          const m = today.getMonth() - birthDate.getMonth();
+          if (m < 0 || (m === 0 && today.getDate() < birthDate.getDate())) {
+            age--;
+          }
+          if (age >= 0 && age <= 130) {
+            next.age = String(age);
+          }
+        }
+      }
+      return next;
+    });
+    if (savedNotice) setSavedNotice(false);
+  }
+
+  function handleResidentialToggle(option: Exclude<ResidentialStatus, ''>) {
+    setValues((prev) => ({
+      ...prev,
+      residential_status: prev.residential_status === option ? '' : option,
+    }));
+    if (savedNotice) setSavedNotice(false);
+  }
+
+  async function handleFileUpload(
+    event: ChangeEvent<HTMLInputElement>,
+    kind: 'photo' | 'thumb'
+  ) {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+
+    setErrorMessage(null);
+    setSavedNotice(false);
+
+    const preview = URL.createObjectURL(file);
+    if (kind === 'photo') {
+      if (photoPreviewUrl) URL.revokeObjectURL(photoPreviewUrl);
+      setPhotoPreviewUrl(preview);
+      setUploadingPhoto(true);
+    } else {
+      if (thumbPreviewUrl) URL.revokeObjectURL(thumbPreviewUrl);
+      setThumbPreviewUrl(preview);
+      setUploadingThumb(true);
+    }
+
+    try {
+      const fileId = await uploadTelegramFile(file);
+      if (kind === 'photo') {
+        updateField('photo_file_id', fileId);
+      } else {
+        updateField('thumb_file_id', fileId);
+      }
+    } catch (err) {
+      if (kind === 'photo') {
+        URL.revokeObjectURL(preview);
+        setPhotoPreviewUrl(null);
+      } else {
+        URL.revokeObjectURL(preview);
+        setThumbPreviewUrl(null);
+      }
+      const label = kind === 'photo' ? 'Photo upload failed' : 'Thumbprint upload failed';
+      setErrorMessage(
+        `${label}: ${err instanceof Error ? err.message : 'Please check your connection and try again.'}`
+      );
+    } finally {
+      if (kind === 'photo') {
+        setUploadingPhoto(false);
+      } else {
+        setUploadingThumb(false);
+      }
+    }
+  }
+
+  function handleResetNew() {
+    setValues(createEmptyResidentForm());
+    if (photoPreviewUrl) URL.revokeObjectURL(photoPreviewUrl);
+    if (thumbPreviewUrl) URL.revokeObjectURL(thumbPreviewUrl);
+    setPhotoPreviewUrl(null);
+    setThumbPreviewUrl(null);
+    setSavedNotice(false);
+    setErrorMessage(null);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  async function handleSubmit(e: FormEvent) {
+    e.preventDefault();
+    setErrorMessage(null);
+    setSavedNotice(false);
+
+    if (!values.name.trim()) {
+      setErrorMessage('Please enter the resident full name before saving.');
+      return;
+    }
+
+    if (uploadingPhoto || uploadingThumb) {
+      setErrorMessage('Please wait for the photo or thumbprint upload to finish.');
+      return;
+    }
+
+    setSaving(true);
+    try {
+      const payload = formValuesToPayload(values);
+
+      if (isEditing && initialResident?.id !== undefined) {
+        const { data, error } = await supabase
+          .from('residents')
+          .update(payload)
+          .eq('id', initialResident.id)
+          .select()
+          .single();
+
+        if (error) {
+          throw new Error(error.message);
+        }
+
+        setSavedNotice(true);
+        onSaved(data as Resident);
+      } else {
+        const { data, error } = await supabase
+          .from('residents')
+          .insert(payload)
+          .select()
+          .single();
+
+        if (error) {
+          throw new Error(error.message);
+        }
+
+        setSavedNotice(true);
+        onSaved(data as Resident);
+      }
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : 'Could not save resident record. Please try again.'
+      );
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const inputClass =
+    'w-full min-h-[46px] px-3.5 py-2.5 rounded-xl border border-[#D4D0C5] bg-white text-[#18201D] text-base placeholder:text-[#8A948F] focus:outline-none focus:ring-2 focus:ring-[#14532D] focus:border-[#14532D]';
+  const labelClass = 'block text-sm font-semibold text-[#18201D] mb-1.5';
+
+  return (
+    <main className="max-w-5xl mx-auto px-4 sm:px-6 py-6 sm:py-8">
+      <div className="flex flex-wrap items-center justify-between gap-4 mb-6">
+        <div>
+          <button
+            type="button"
+            onClick={onBack}
+            className="hidden md:inline-flex items-center gap-2 text-sm font-semibold text-[#14532D] hover:underline mb-2 cursor-pointer"
+          >
+            <ArrowLeft className="w-4 h-4" />
+            <span>{isEditing ? 'Back to Resident Details' : 'Back to Dashboard'}</span>
+          </button>
+          <h1 className="text-2xl sm:text-3xl font-bold text-[#18201D]">
+            {isEditing ? 'Edit Resident Record' : 'Register Resident'}
+          </h1>
+          <p className="text-sm text-[#55605B] mt-1">
+            {isEditing
+              ? 'Update the resident details below and tap Save.'
+              : 'Fill in the resident details below and tap Save.'}
+          </p>
+        </div>
+
+        {!isEditing && savedNotice && (
+          <button
+            type="button"
+            onClick={handleResetNew}
+            className="min-h-[46px] px-5 py-2.5 rounded-xl border border-[#D4D0C5] bg-white hover:bg-[#F3F1EC] text-[#18201D] font-semibold text-sm flex items-center gap-2 cursor-pointer"
+          >
+            <RotateCcw className="w-4 h-4" />
+            <span>Register Another Resident</span>
+          </button>
+        )}
+      </div>
+
+      {savedNotice && (
+        <div
+          role="status"
+          className="mb-6 flex items-center gap-3 rounded-xl bg-[#ECFDF5] border border-[#A7F3D0] px-4 py-4 text-[#065F46] font-semibold text-base"
+        >
+          <CheckCircle2 className="w-5 h-5 shrink-0" />
+          <span>Saved</span>
+        </div>
+      )}
+
+      {errorMessage && (
+        <div
+          role="alert"
+          className="mb-6 flex items-start gap-3 rounded-xl bg-[#FEF2F2] border border-[#FECACA] px-4 py-4 text-sm text-[#991B1B]"
+        >
+          <AlertCircle className="w-5 h-5 shrink-0 mt-0.5" />
+          <span>{errorMessage}</span>
+        </div>
+      )}
+
+      <form onSubmit={handleSubmit} className="space-y-6">
+        {/* Registration Header & Card Details */}
+        <section className="bg-white border border-[#E2DFD7] rounded-2xl p-5 sm:p-6">
+          <h2 className="text-lg font-bold text-[#18201D] pb-3 mb-5 border-b border-[#EFECE4]">
+            01. Registration &amp; Card Details
+          </h2>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label htmlFor="registration_date" className={labelClass}>
+                Registration Date
+              </label>
+              <input
+                id="registration_date"
+                type="date"
+                value={values.registration_date}
+                onChange={(e) => updateField('registration_date', e.target.value)}
+                className={`${inputClass} font-mono`}
+              />
+            </div>
+            <div>
+              <label htmlFor="vlg_card_no" className={labelClass}>
+                VLG Card No.
+              </label>
+              <input
+                id="vlg_card_no"
+                type="text"
+                value={values.vlg_card_no}
+                onChange={(e) => updateField('vlg_card_no', e.target.value)}
+                placeholder="e.g. VLG-0042"
+                className={`${inputClass} font-mono`}
+              />
+            </div>
+          </div>
+        </section>
+
+        {/* Photo & Thumbprint Uploads */}
+        <section className="bg-white border border-[#E2DFD7] rounded-2xl p-5 sm:p-6">
+          <h2 className="text-lg font-bold text-[#18201D] pb-3 mb-5 border-b border-[#EFECE4]">
+            02. Photo &amp; Thumbprint
+          </h2>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
+            {/* Photo Upload */}
+            <div className="flex flex-col gap-3">
+              <span className="text-sm font-semibold text-[#18201D]">Resident Photo</span>
+              <TelegramImage
+                fileId={values.photo_file_id}
+                localPreviewUrl={photoPreviewUrl}
+                alt="Resident photo"
+                emptyLabel="No photo uploaded"
+                className="w-full h-52 rounded-xl"
+              />
+              <input
+                ref={photoInputRef}
+                type="file"
+                accept="image/*"
+                onChange={(e) => handleFileUpload(e, 'photo')}
+                className="sr-only"
+              />
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={uploadingPhoto}
+                  onClick={() => photoInputRef.current?.click()}
+                  className="flex-1 min-h-[48px] px-4 py-2.5 rounded-xl border border-[#D4D0C5] bg-[#F8F7F4] hover:bg-[#EFECE4] text-[#18201D] font-semibold text-sm flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+                >
+                  {uploadingPhoto ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>Uploading Photo...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Camera className="w-4 h-4" />
+                      <span>{values.photo_file_id ? 'Change Photo' : 'Upload Photo'}</span>
+                    </>
+                  )}
+                </button>
+                {(values.photo_file_id || photoPreviewUrl) && !uploadingPhoto && (
+                  <button
+                    type="button"
+                    aria-label="Remove photo"
+                    onClick={() => {
+                      if (photoPreviewUrl) URL.revokeObjectURL(photoPreviewUrl);
+                      setPhotoPreviewUrl(null);
+                      updateField('photo_file_id', '');
+                    }}
+                    className="min-h-[48px] min-w-[48px] flex items-center justify-center rounded-xl border border-[#FECACA] bg-[#FEF2F2] text-[#991B1B] hover:bg-[#FEE2E2] cursor-pointer"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Thumbprint Upload */}
+            <div className="flex flex-col gap-3">
+              <span className="text-sm font-semibold text-[#18201D]">Thumbprint</span>
+              <TelegramImage
+                fileId={values.thumb_file_id}
+                localPreviewUrl={thumbPreviewUrl}
+                alt="Resident thumbprint"
+                emptyLabel="No thumbprint uploaded"
+                className="w-full h-52 rounded-xl"
+              />
+              <input
+                ref={thumbInputRef}
+                type="file"
+                accept="image/*"
+                onChange={(e) => handleFileUpload(e, 'thumb')}
+                className="sr-only"
+              />
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={uploadingThumb}
+                  onClick={() => thumbInputRef.current?.click()}
+                  className="flex-1 min-h-[48px] px-4 py-2.5 rounded-xl border border-[#D4D0C5] bg-[#F8F7F4] hover:bg-[#EFECE4] text-[#18201D] font-semibold text-sm flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+                >
+                  {uploadingThumb ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>Uploading Thumbprint...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Fingerprint className="w-4 h-4" />
+                      <span>
+                        {values.thumb_file_id ? 'Change Thumbprint' : 'Upload Thumbprint'}
+                      </span>
+                    </>
+                  )}
+                </button>
+                {(values.thumb_file_id || thumbPreviewUrl) && !uploadingThumb && (
+                  <button
+                    type="button"
+                    aria-label="Remove thumbprint"
+                    onClick={() => {
+                      if (thumbPreviewUrl) URL.revokeObjectURL(thumbPreviewUrl);
+                      setThumbPreviewUrl(null);
+                      updateField('thumb_file_id', '');
+                    }}
+                    className="min-h-[48px] min-w-[48px] flex items-center justify-center rounded-xl border border-[#FECACA] bg-[#FEF2F2] text-[#991B1B] hover:bg-[#FEE2E2] cursor-pointer"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* Personal */}
+        <section className="bg-white border border-[#E2DFD7] rounded-2xl p-5 sm:p-6">
+          <h2 className="text-lg font-bold text-[#18201D] pb-3 mb-5 border-b border-[#EFECE4]">
+            03. Personal
+          </h2>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            <div className="sm:col-span-2">
+              <label htmlFor="name" className={labelClass}>
+                Full Name *
+              </label>
+              <input
+                id="name"
+                type="text"
+                required
+                value={values.name}
+                onChange={(e) => updateField('name', e.target.value)}
+                placeholder="Surname and given names"
+                className={inputClass}
+              />
+            </div>
+
+            <div>
+              <label htmlFor="sex" className={labelClass}>
+                Sex
+              </label>
+              <select
+                id="sex"
+                value={values.sex}
+                onChange={(e) => updateField('sex', e.target.value)}
+                className={inputClass}
+              >
+                <option value="">Select sex</option>
+                <option value="Male">Male</option>
+                <option value="Female">Female</option>
+              </select>
+            </div>
+
+            <div>
+              <label htmlFor="date_of_birth" className={labelClass}>
+                Date of Birth
+              </label>
+              <input
+                id="date_of_birth"
+                type="date"
+                value={values.date_of_birth}
+                onChange={(e) => handleDobChange(e.target.value)}
+                className={`${inputClass} font-mono`}
+              />
+            </div>
+
+            <div>
+              <label htmlFor="age" className={labelClass}>
+                Age
+              </label>
+              <input
+                id="age"
+                type="number"
+                min={0}
+                max={130}
+                inputMode="numeric"
+                value={values.age}
+                onChange={(e) => updateField('age', e.target.value)}
+                placeholder="Years"
+                className={`${inputClass} font-mono`}
+              />
+            </div>
+
+            <div>
+              <label htmlFor="nin" className={labelClass}>
+                NIN
+              </label>
+              <input
+                id="nin"
+                type="text"
+                value={values.nin}
+                onChange={(e) => updateField('nin', e.target.value.toUpperCase())}
+                placeholder="National ID Number"
+                className={`${inputClass} font-mono`}
+              />
+            </div>
+
+            <div>
+              <label htmlFor="tel" className={labelClass}>
+                Telephone (Tel)
+              </label>
+              <input
+                id="tel"
+                type="tel"
+                inputMode="tel"
+                value={values.tel}
+                onChange={(e) => updateField('tel', e.target.value)}
+                placeholder="07..."
+                className={`${inputClass} font-mono`}
+              />
+            </div>
+
+            <div>
+              <label htmlFor="nationality" className={labelClass}>
+                Nationality
+              </label>
+              <input
+                id="nationality"
+                type="text"
+                value={values.nationality}
+                onChange={(e) => updateField('nationality', e.target.value)}
+                placeholder="e.g. Ugandan"
+                className={inputClass}
+              />
+            </div>
+
+            <div>
+              <label htmlFor="religion" className={labelClass}>
+                Religion
+              </label>
+              <input
+                id="religion"
+                type="text"
+                value={values.religion}
+                onChange={(e) => updateField('religion', e.target.value)}
+                placeholder="e.g. Christian, Muslim"
+                className={inputClass}
+              />
+            </div>
+          </div>
+        </section>
+
+        {/* Spouse */}
+        <section className="bg-white border border-[#E2DFD7] rounded-2xl p-5 sm:p-6">
+          <h2 className="text-lg font-bold text-[#18201D] pb-3 mb-5 border-b border-[#EFECE4]">
+            04. Spouse &amp; Dependants
+          </h2>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div>
+              <label htmlFor="spouse_name" className={labelClass}>
+                Spouse Name
+              </label>
+              <input
+                id="spouse_name"
+                type="text"
+                value={values.spouse_name}
+                onChange={(e) => updateField('spouse_name', e.target.value)}
+                className={inputClass}
+              />
+            </div>
+            <div>
+              <label htmlFor="spouse_tel" className={labelClass}>
+                Spouse Tel
+              </label>
+              <input
+                id="spouse_tel"
+                type="tel"
+                inputMode="tel"
+                value={values.spouse_tel}
+                onChange={(e) => updateField('spouse_tel', e.target.value)}
+                placeholder="07..."
+                className={`${inputClass} font-mono`}
+              />
+            </div>
+            <div>
+              <label htmlFor="no_of_dependants" className={labelClass}>
+                No. of Dependants
+              </label>
+              <input
+                id="no_of_dependants"
+                type="number"
+                min={0}
+                inputMode="numeric"
+                value={values.no_of_dependants}
+                onChange={(e) => updateField('no_of_dependants', e.target.value)}
+                placeholder="0"
+                className={`${inputClass} font-mono`}
+              />
+            </div>
+          </div>
+        </section>
+
+        {/* Origin */}
+        <section className="bg-white border border-[#E2DFD7] rounded-2xl p-5 sm:p-6">
+          <h2 className="text-lg font-bold text-[#18201D] pb-3 mb-5 border-b border-[#EFECE4]">
+            05. Origin
+          </h2>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div>
+              <label htmlFor="district_of_origin" className={labelClass}>
+                District of Origin
+              </label>
+              <input
+                id="district_of_origin"
+                type="text"
+                value={values.district_of_origin}
+                onChange={(e) => updateField('district_of_origin', e.target.value)}
+                className={inputClass}
+              />
+            </div>
+            <div>
+              <label htmlFor="sub_county" className={labelClass}>
+                Sub-County
+              </label>
+              <input
+                id="sub_county"
+                type="text"
+                value={values.sub_county}
+                onChange={(e) => updateField('sub_county', e.target.value)}
+                className={inputClass}
+              />
+            </div>
+            <div>
+              <label htmlFor="parish" className={labelClass}>
+                Parish
+              </label>
+              <input
+                id="parish"
+                type="text"
+                value={values.parish}
+                onChange={(e) => updateField('parish', e.target.value)}
+                className={inputClass}
+              />
+            </div>
+            <div>
+              <label htmlFor="village" className={labelClass}>
+                Village
+              </label>
+              <input
+                id="village"
+                type="text"
+                value={values.village}
+                onChange={(e) => updateField('village', e.target.value)}
+                className={inputClass}
+              />
+            </div>
+          </div>
+        </section>
+
+        {/* Work */}
+        <section className="bg-white border border-[#E2DFD7] rounded-2xl p-5 sm:p-6">
+          <h2 className="text-lg font-bold text-[#18201D] pb-3 mb-5 border-b border-[#EFECE4]">
+            06. Work
+          </h2>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label htmlFor="occupation" className={labelClass}>
+                Occupation
+              </label>
+              <input
+                id="occupation"
+                type="text"
+                value={values.occupation}
+                onChange={(e) => updateField('occupation', e.target.value)}
+                className={inputClass}
+              />
+            </div>
+            <div>
+              <label htmlFor="employer" className={labelClass}>
+                Employer
+              </label>
+              <input
+                id="employer"
+                type="text"
+                value={values.employer}
+                onChange={(e) => updateField('employer', e.target.value)}
+                className={inputClass}
+              />
+            </div>
+            <div>
+              <label htmlFor="place_of_work" className={labelClass}>
+                Place of Work
+              </label>
+              <input
+                id="place_of_work"
+                type="text"
+                value={values.place_of_work}
+                onChange={(e) => updateField('place_of_work', e.target.value)}
+                className={inputClass}
+              />
+            </div>
+            <div>
+              <label htmlFor="work_tel" className={labelClass}>
+                Work Tel
+              </label>
+              <input
+                id="work_tel"
+                type="tel"
+                inputMode="tel"
+                value={values.work_tel}
+                onChange={(e) => updateField('work_tel', e.target.value)}
+                placeholder="07..."
+                className={`${inputClass} font-mono`}
+              />
+            </div>
+          </div>
+        </section>
+
+        {/* Next of Kin */}
+        <section className="bg-white border border-[#E2DFD7] rounded-2xl p-5 sm:p-6">
+          <h2 className="text-lg font-bold text-[#18201D] pb-3 mb-5 border-b border-[#EFECE4]">
+            07. Next of Kin
+          </h2>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label htmlFor="next_of_kin" className={labelClass}>
+                Next of Kin Name
+              </label>
+              <input
+                id="next_of_kin"
+                type="text"
+                value={values.next_of_kin}
+                onChange={(e) => updateField('next_of_kin', e.target.value)}
+                className={inputClass}
+              />
+            </div>
+            <div>
+              <label htmlFor="kin_relationship" className={labelClass}>
+                Relationship
+              </label>
+              <input
+                id="kin_relationship"
+                type="text"
+                value={values.kin_relationship}
+                onChange={(e) => updateField('kin_relationship', e.target.value)}
+                placeholder="e.g. Brother, Mother, Spouse"
+                className={inputClass}
+              />
+            </div>
+            <div>
+              <label htmlFor="kin_resident_of" className={labelClass}>
+                Resident Of
+              </label>
+              <input
+                id="kin_resident_of"
+                type="text"
+                value={values.kin_resident_of}
+                onChange={(e) => updateField('kin_resident_of', e.target.value)}
+                className={inputClass}
+              />
+            </div>
+            <div>
+              <label htmlFor="kin_tel" className={labelClass}>
+                Next of Kin Tel
+              </label>
+              <input
+                id="kin_tel"
+                type="tel"
+                inputMode="tel"
+                value={values.kin_tel}
+                onChange={(e) => updateField('kin_tel', e.target.value)}
+                placeholder="07..."
+                className={`${inputClass} font-mono`}
+              />
+            </div>
+          </div>
+        </section>
+
+        {/* Residential Status */}
+        <section className="bg-white border border-[#E2DFD7] rounded-2xl p-5 sm:p-6">
+          <h2 className="text-lg font-bold text-[#18201D] pb-3 mb-5 border-b border-[#EFECE4]">
+            08. Residential Status
+          </h2>
+
+          <div className="mb-5">
+            <span className="block text-sm font-semibold text-[#18201D] mb-2">
+              Tick one option only
+            </span>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              {RESIDENTIAL_OPTIONS.map((option) => {
+                const isSelected = values.residential_status === option;
+                return (
+                  <button
+                    key={option}
+                    type="button"
+                    role="checkbox"
+                    aria-checked={isSelected}
+                    onClick={() => handleResidentialToggle(option)}
+                    className={`min-h-[52px] px-4 py-3 rounded-xl border text-left font-semibold text-base flex items-center gap-3 transition-colors cursor-pointer ${
+                      isSelected
+                        ? 'bg-[#EEF5F0] border-[#14532D] text-[#14532D]'
+                        : 'bg-white border-[#D4D0C5] text-[#18201D] hover:bg-[#F8F7F4]'
+                    }`}
+                  >
+                    <span
+                      className={`w-6 h-6 rounded-md border flex items-center justify-center shrink-0 ${
+                        isSelected
+                          ? 'bg-[#14532D] border-[#14532D] text-white'
+                          : 'bg-white border-[#9CA3AF]'
+                      }`}
+                    >
+                      {isSelected && <Check className="w-4 h-4 stroke-[3]" />}
+                    </span>
+                    <span>{option}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            <div>
+              <label htmlFor="resident_at" className={labelClass}>
+                Resident At
+              </label>
+              <input
+                id="resident_at"
+                type="text"
+                value={values.resident_at}
+                onChange={(e) => updateField('resident_at', e.target.value)}
+                className={inputClass}
+              />
+            </div>
+            <div>
+              <label htmlFor="landlord_name" className={labelClass}>
+                Landlord Name
+              </label>
+              <input
+                id="landlord_name"
+                type="text"
+                value={values.landlord_name}
+                onChange={(e) => updateField('landlord_name', e.target.value)}
+                className={inputClass}
+              />
+            </div>
+            <div>
+              <label htmlFor="landlord_tel" className={labelClass}>
+                Landlord Tel
+              </label>
+              <input
+                id="landlord_tel"
+                type="tel"
+                inputMode="tel"
+                value={values.landlord_tel}
+                onChange={(e) => updateField('landlord_tel', e.target.value)}
+                placeholder="07..."
+                className={`${inputClass} font-mono`}
+              />
+            </div>
+            <div>
+              <label htmlFor="house_no" className={labelClass}>
+                House No.
+              </label>
+              <input
+                id="house_no"
+                type="text"
+                value={values.house_no}
+                onChange={(e) => updateField('house_no', e.target.value)}
+                className={`${inputClass} font-mono`}
+              />
+            </div>
+            <div>
+              <label htmlFor="plot_no" className={labelClass}>
+                Plot No.
+              </label>
+              <input
+                id="plot_no"
+                type="text"
+                value={values.plot_no}
+                onChange={(e) => updateField('plot_no', e.target.value)}
+                className={`${inputClass} font-mono`}
+              />
+            </div>
+          </div>
+        </section>
+
+        {/* Parent / Guardian */}
+        <section className="bg-white border border-[#E2DFD7] rounded-2xl p-5 sm:p-6">
+          <h2 className="text-lg font-bold text-[#18201D] pb-3 mb-5 border-b border-[#EFECE4]">
+            09. Parent / Guardian
+          </h2>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            <div>
+              <label htmlFor="guardian_name" className={labelClass}>
+                Guardian Name
+              </label>
+              <input
+                id="guardian_name"
+                type="text"
+                value={values.guardian_name}
+                onChange={(e) => updateField('guardian_name', e.target.value)}
+                className={inputClass}
+              />
+            </div>
+            <div>
+              <label htmlFor="guardian_tel" className={labelClass}>
+                Guardian Tel
+              </label>
+              <input
+                id="guardian_tel"
+                type="tel"
+                inputMode="tel"
+                value={values.guardian_tel}
+                onChange={(e) => updateField('guardian_tel', e.target.value)}
+                placeholder="07..."
+                className={`${inputClass} font-mono`}
+              />
+            </div>
+            <div>
+              <label htmlFor="guardian_village" className={labelClass}>
+                Guardian Village
+              </label>
+              <input
+                id="guardian_village"
+                type="text"
+                value={values.guardian_village}
+                onChange={(e) => updateField('guardian_village', e.target.value)}
+                className={inputClass}
+              />
+            </div>
+            <div>
+              <label htmlFor="guardian_parish" className={labelClass}>
+                Guardian Parish
+              </label>
+              <input
+                id="guardian_parish"
+                type="text"
+                value={values.guardian_parish}
+                onChange={(e) => updateField('guardian_parish', e.target.value)}
+                className={inputClass}
+              />
+            </div>
+            <div>
+              <label htmlFor="guardian_sub_county" className={labelClass}>
+                Guardian Sub-County
+              </label>
+              <input
+                id="guardian_sub_county"
+                type="text"
+                value={values.guardian_sub_county}
+                onChange={(e) => updateField('guardian_sub_county', e.target.value)}
+                className={inputClass}
+              />
+            </div>
+            <div>
+              <label htmlFor="guardian_district" className={labelClass}>
+                Guardian District
+              </label>
+              <input
+                id="guardian_district"
+                type="text"
+                value={values.guardian_district}
+                onChange={(e) => updateField('guardian_district', e.target.value)}
+                className={inputClass}
+              />
+            </div>
+          </div>
+        </section>
+
+        {/* Save Actions */}
+        {savedNotice && (
+          <div
+            role="status"
+            className="flex items-center gap-3 rounded-xl bg-[#ECFDF5] border border-[#A7F3D0] px-4 py-4 text-[#065F46] font-semibold text-base"
+          >
+            <CheckCircle2 className="w-5 h-5 shrink-0" />
+            <span>Saved</span>
+          </div>
+        )}
+
+        {errorMessage && (
+          <div
+            role="alert"
+            className="flex items-start gap-3 rounded-xl bg-[#FEF2F2] border border-[#FECACA] px-4 py-4 text-sm text-[#991B1B]"
+          >
+            <AlertCircle className="w-5 h-5 shrink-0 mt-0.5" />
+            <span>{errorMessage}</span>
+          </div>
+        )}
+
+        <div className="flex flex-col sm:flex-row gap-3 pt-2 pb-6">
+          <button
+            type="submit"
+            disabled={saving || uploadingPhoto || uploadingThumb}
+            className="flex-1 min-h-[56px] px-6 py-4 rounded-xl bg-[#14532D] hover:bg-[#166534] active:scale-[0.99] disabled:opacity-60 text-white font-bold text-lg flex items-center justify-center gap-2.5 transition-all cursor-pointer shadow-sm"
+          >
+            {saving ? (
+              <>
+                <Loader2 className="w-5 h-5 animate-spin" />
+                <span>Saving...</span>
+              </>
+            ) : (
+              <>
+                <Save className="w-5 h-5" />
+                <span>{isEditing ? 'Save Changes' : 'Save Resident'}</span>
+              </>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={onBack}
+            className="min-h-[56px] px-6 py-4 rounded-xl border border-[#D4D0C5] bg-white hover:bg-[#F3F1EC] text-[#18201D] font-semibold text-base cursor-pointer"
+          >
+            Cancel
+          </button>
+        </div>
+      </form>
+    </main>
+  );
+}

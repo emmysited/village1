@@ -1,0 +1,6 @@
+{
+  "name": "National Village Residents' Data Register",
+  "description": "Mobile-friendly village residents registration, search, paper register printing, and LC1 household updates portal.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
