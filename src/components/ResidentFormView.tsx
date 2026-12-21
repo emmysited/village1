@@ -7,7 +7,6 @@ import {
   CheckCircle2,
   Fingerprint,
   Loader2,
-  Lock,
   RotateCcw,
   Save,
   Trash2,
@@ -111,13 +110,14 @@ export function ResidentFormView({
   function handleDobChange(dob: string) {
     setValues((prev) => {
       const next = { ...prev, date_of_birth: dob };
-      if (dob && !prev.age.trim()) {
-        const birthDate = new Date(dob);
-        if (!Number.isNaN(birthDate.getTime())) {
+      if (dob) {
+        const parts = dob.split('-').map(Number);
+        if (parts.length === 3 && parts.every((n) => !Number.isNaN(n))) {
+          const [year, month, day] = parts;
           const today = new Date();
-          let age = today.getFullYear() - birthDate.getFullYear();
-          const m = today.getMonth() - birthDate.getMonth();
-          if (m < 0 || (m === 0 && today.getDate() < birthDate.getDate())) {
+          let age = today.getFullYear() - year;
+          const m = today.getMonth() + 1 - month;
+          if (m < 0 || (m === 0 && today.getDate() < day)) {
             age--;
           }
           if (age >= 0 && age <= 130) {
@@ -216,17 +216,7 @@ export function ResidentFormView({
 
     setSaving(true);
     try {
-      const payload = formValuesToPayload(
-        isEditing
-          ? values
-          : {
-              ...values,
-              district_of_origin: villageProfile.district,
-              sub_county: villageProfile.area_name,
-              parish: villageProfile.parish,
-              village: villageProfile.village,
-            }
-      );
+      const payload = formValuesToPayload(values);
 
       if (isEditing && initialResident?.id !== undefined) {
         const { data, error } = await supabase
@@ -267,8 +257,6 @@ export function ResidentFormView({
 
   const inputClass =
     'w-full min-h-[46px] px-3.5 py-2.5 rounded-xl border border-[#D4D0C5] bg-white text-[#18201D] text-base placeholder:text-[#8A948F] focus:outline-none focus:ring-2 focus:ring-[#14532D] focus:border-[#14532D]';
-  const lockedInputClass =
-    'w-full min-h-[46px] px-3.5 py-2.5 rounded-xl border border-[#E2DFD7] bg-[#F3F1EC] text-[#55605B] text-base font-medium cursor-not-allowed';
   const labelClass = 'block text-sm font-semibold text-[#18201D] mb-1.5';
 
   return (
@@ -658,23 +646,21 @@ export function ResidentFormView({
             <h2 className="text-lg font-bold text-[#18201D]">
               05. Origin
             </h2>
-            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#55605B]">
-              <Lock className="w-3.5 h-3.5" />
-              <span>Filled and locked from your Village Profile</span>
-            </span>
+            <p className="text-xs font-medium text-[#55605B]">
+              Pre-filled from your village. Change it if the resident comes from elsewhere.
+            </p>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <div>
               <label htmlFor="district_of_origin" className={labelClass}>
-                District
+                District of Origin
               </label>
               <input
                 id="district_of_origin"
                 type="text"
-                readOnly
-                disabled
                 value={values.district_of_origin}
-                className={lockedInputClass}
+                onChange={(e) => updateField('district_of_origin', e.target.value)}
+                className={inputClass}
               />
             </div>
             <div>
@@ -684,10 +670,9 @@ export function ResidentFormView({
               <input
                 id="sub_county"
                 type="text"
-                readOnly
-                disabled
                 value={values.sub_county}
-                className={lockedInputClass}
+                onChange={(e) => updateField('sub_county', e.target.value)}
+                className={inputClass}
               />
             </div>
             <div>
@@ -697,10 +682,9 @@ export function ResidentFormView({
               <input
                 id="parish"
                 type="text"
-                readOnly
-                disabled
                 value={values.parish}
-                className={lockedInputClass}
+                onChange={(e) => updateField('parish', e.target.value)}
+                className={inputClass}
               />
             </div>
             <div>
@@ -710,10 +694,9 @@ export function ResidentFormView({
               <input
                 id="village"
                 type="text"
-                readOnly
-                disabled
                 value={values.village}
-                className={lockedInputClass}
+                onChange={(e) => updateField('village', e.target.value)}
+                className={inputClass}
               />
             </div>
           </div>
