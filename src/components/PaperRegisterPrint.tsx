@@ -1,8 +1,15 @@
-import type { Resident } from '../types/register';
+import {
+  EXECUTIVE_POSITIONS,
+  type Resident,
+  type VillageExecutive,
+  type VillageProfile,
+} from '../types/register';
 import { TelegramImage } from './TelegramImage';
 
 interface PaperRegisterPrintProps {
   resident: Resident;
+  villageProfile: VillageProfile;
+  villageExecutives: VillageExecutive[];
 }
 
 function PrintField({
@@ -18,45 +25,99 @@ function PrintField({
 }) {
   const display = value !== null && value !== undefined && String(value).trim() !== '' ? String(value) : '—';
   return (
-    <div className={`border border-black px-2 py-1.5 ${className}`}>
-      <div className="text-[8.5px] font-bold uppercase tracking-wider text-black/75 leading-tight">
+    <div className={`border border-black px-2 py-1 ${className}`}>
+      <div className="text-[8px] font-bold uppercase tracking-wider text-black/75 leading-tight">
         {label}
       </div>
-      <div className={`text-[11px] font-semibold text-black mt-0.5 leading-snug break-words ${mono ? 'font-mono' : ''}`}>
+      <div className={`text-[10.5px] font-semibold text-black mt-0.5 leading-snug break-words ${mono ? 'font-mono' : ''}`}>
         {display}
       </div>
     </div>
   );
 }
 
-export function PaperRegisterPrint({ resident }: PaperRegisterPrintProps) {
+export function PaperRegisterPrint({
+  resident,
+  villageProfile,
+  villageExecutives,
+}: PaperRegisterPrintProps) {
   const status = resident.residential_status || '';
 
+  const orderedExecutives = EXECUTIVE_POSITIONS.map((position) => {
+    const match = villageExecutives.find((item) => item.position === position);
+    return {
+      position,
+      name: match?.name ?? '—',
+      tel: match?.tel ?? '—',
+    };
+  });
+
   return (
-    <div className="bg-white text-black border-2 border-black p-4 max-w-[210mm] mx-auto">
+    <div className="bg-white text-black border-2 border-black p-3 max-w-[210mm] mx-auto">
       {/* Official Header */}
-      <div className="border-b-2 border-black pb-3 mb-3 flex items-start justify-between gap-4">
+      <div className="border-b-2 border-black pb-2 mb-2 flex items-start justify-between gap-3">
         <div>
-          <p className="text-[10px] font-bold uppercase tracking-widest">
+          <p className="text-[9px] font-bold uppercase tracking-widest">
             Local Council One (LC1) Civil Registry
           </p>
-          <h1 className="text-lg font-bold uppercase tracking-tight mt-0.5">
+          <h1 className="text-base font-bold uppercase tracking-tight mt-0.5">
             National Village Residents&apos; Data Register
           </h1>
         </div>
-        <div className="grid grid-cols-2 border border-black shrink-0 min-w-[220px]">
-          <div className="border-r border-black px-2.5 py-1.5">
-            <div className="text-[8.5px] font-bold uppercase text-black/75">Registration Date</div>
-            <div className="text-[11px] font-bold font-mono mt-0.5">
+        <div className="grid grid-cols-2 border border-black shrink-0 min-w-[210px]">
+          <div className="border-r border-black px-2 py-1">
+            <div className="text-[8px] font-bold uppercase text-black/75">Registration Date</div>
+            <div className="text-[10.5px] font-bold font-mono mt-0.5">
               {resident.registration_date || '—'}
             </div>
           </div>
-          <div className="px-2.5 py-1.5">
-            <div className="text-[8.5px] font-bold uppercase text-black/75">VLG Card No.</div>
-            <div className="text-[11px] font-bold font-mono mt-0.5">
+          <div className="px-2 py-1">
+            <div className="text-[8px] font-bold uppercase text-black/75">VLG Card No.</div>
+            <div className="text-[10.5px] font-bold font-mono mt-0.5">
               {resident.vlg_card_no || '—'}
             </div>
           </div>
+        </div>
+      </div>
+
+      {/* Village Profile & Executives Header */}
+      <div className="mb-2">
+        <div className="bg-black text-white text-[9px] font-bold uppercase tracking-wider px-2 py-0.5">
+          Village Profile
+        </div>
+        <div className="grid grid-cols-6">
+          <PrintField label="Region" value={villageProfile.region} className="border-t-0" />
+          <PrintField label="District" value={villageProfile.district} className="border-t-0 border-l-0" />
+          <PrintField label="County / Constituency" value={villageProfile.county_constituency} className="border-t-0 border-l-0" />
+          <PrintField label={villageProfile.area_type || 'Sub County'} value={villageProfile.area_name} className="border-t-0 border-l-0" />
+          <PrintField label="Parish" value={villageProfile.parish} className="border-t-0 border-l-0" />
+          <PrintField label="Village" value={villageProfile.village} className="border-t-0 border-l-0" />
+        </div>
+      </div>
+
+      <div className="mb-2.5">
+        <div className="bg-black text-white text-[9px] font-bold uppercase tracking-wider px-2 py-0.5">
+          Village Executive Committee
+        </div>
+        <div className="grid grid-cols-2 border-l border-r border-b border-black">
+          {orderedExecutives.map((exec, idx) => (
+            <div
+              key={exec.position}
+              className={`px-1.5 py-0.5 text-[8.5px] leading-tight flex items-baseline justify-between gap-2 border-t border-black/40 ${
+                idx < 2 ? 'border-t-0' : ''
+              } ${idx % 2 === 1 ? 'border-l border-black/60' : ''} ${
+                idx === orderedExecutives.length - 1 && orderedExecutives.length % 2 === 1
+                  ? 'col-span-2'
+                  : ''
+              }`}
+            >
+              <span className="truncate">
+                <span className="font-bold">{exec.position}:</span>{' '}
+                <span>{exec.name}</span>
+              </span>
+              <span className="font-mono font-semibold shrink-0">{exec.tel}</span>
+            </div>
+          ))}
         </div>
       </div>
 

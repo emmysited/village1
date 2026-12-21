@@ -12,12 +12,15 @@ import {
   X,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
-import type { Resident } from '../types/register';
+import type { Resident, VillageExecutive, VillageProfile } from '../types/register';
 import { PaperRegisterPrint } from './PaperRegisterPrint';
 import { ResidentFormView } from './ResidentFormView';
+import { ResidentLcUpdatesSection } from './ResidentLcUpdatesSection';
 import { TelegramImage } from './TelegramImage';
 
 interface SearchResidentsViewProps {
+  villageProfile: VillageProfile;
+  villageExecutives: VillageExecutive[];
   onBack: () => void;
   onDataChanged: () => void;
 }
@@ -46,7 +49,12 @@ function DetailRow({
   );
 }
 
-export function SearchResidentsView({ onBack, onDataChanged }: SearchResidentsViewProps) {
+export function SearchResidentsView({
+  villageProfile,
+  villageExecutives,
+  onBack,
+  onDataChanged,
+}: SearchResidentsViewProps) {
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<Resident[]>([]);
   const [loading, setLoading] = useState(true);
@@ -110,6 +118,7 @@ export function SearchResidentsView({ onBack, onDataChanged }: SearchResidentsVi
   if (selectedResident && isEditing) {
     return (
       <ResidentFormView
+        villageProfile={villageProfile}
         initialResident={selectedResident}
         onSaved={(updated) => {
           if (updated) {
@@ -206,7 +215,11 @@ export function SearchResidentsView({ onBack, onDataChanged }: SearchResidentsVi
           {showPaperPreview ? (
             <div className="overflow-x-auto pb-4">
               <div className="min-w-[740px]">
-                <PaperRegisterPrint resident={selectedResident} />
+                <PaperRegisterPrint
+                  resident={selectedResident}
+                  villageProfile={villageProfile}
+                  villageExecutives={villageExecutives}
+                />
               </div>
             </div>
           ) : (
@@ -320,13 +333,21 @@ export function SearchResidentsView({ onBack, onDataChanged }: SearchResidentsVi
                   <DetailRow label="Guardian District" value={selectedResident.guardian_district} />
                 </section>
               </div>
+
+              {selectedResident.id !== undefined && (
+                <ResidentLcUpdatesSection residentId={selectedResident.id} />
+              )}
             </div>
           )}
         </main>
 
         {/* Official Paper Register Sheet for Print */}
         <div className="hidden print:block">
-          <PaperRegisterPrint resident={selectedResident} />
+          <PaperRegisterPrint
+            resident={selectedResident}
+            villageProfile={villageProfile}
+            villageExecutives={villageExecutives}
+          />
         </div>
       </>
     );

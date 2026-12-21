@@ -1,4 +1,5 @@
-import { AlertCircle, ClipboardList, RefreshCw, Search, UserPlus, Users } from 'lucide-react';
+import { AlertCircle, Building2, RefreshCw, Search, UserPlus, Users } from 'lucide-react';
+import type { VillageProfile } from '../types/register';
 import type { AppRoute } from './TopBar';
 
 interface DashboardViewProps {
@@ -8,6 +9,7 @@ interface DashboardViewProps {
   onRefreshCount: () => void;
   onNavigate: (route: AppRoute) => void;
   userEmail?: string;
+  villageProfile: VillageProfile;
 }
 
 export function DashboardView({
@@ -17,6 +19,7 @@ export function DashboardView({
   onRefreshCount,
   onNavigate,
   userEmail,
+  villageProfile,
 }: DashboardViewProps) {
   return (
     <main className="max-w-6xl mx-auto px-4 sm:px-6 py-6 sm:py-10 space-y-6 sm:space-y-8">
@@ -24,13 +27,21 @@ export function DashboardView({
       <section className="bg-white border border-[#E2DFD7] rounded-2xl p-6 sm:p-8 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-6">
         <div>
           <p className="text-sm text-[#55605B]">
-            Village Register Office{userEmail ? ` · ${userEmail}` : ''}
+            {[
+              villageProfile.village,
+              villageProfile.parish,
+              villageProfile.area_name,
+              villageProfile.district,
+            ]
+              .filter(Boolean)
+              .join(' · ')}
+            {userEmail ? ` · ${userEmail}` : ''}
           </p>
           <h1 className="text-2xl sm:text-3xl font-bold text-[#18201D] mt-1">
             Dashboard
           </h1>
           <p className="text-sm sm:text-base text-[#55605B] mt-1">
-            Choose an action below to register a person, look up records, or log LC1 updates.
+            Choose an action below to register a person, look up records, or edit your village profile.
           </p>
         </div>
 
@@ -104,25 +115,25 @@ export function DashboardView({
               Search Residents
             </h2>
             <p className="text-sm text-[#55605B] mt-1.5">
-              Find by name, NIN, VLG card number, or village. View, edit, or print.
+              Find by name, NIN, VLG card number, or village. View, edit, update, or print.
             </p>
           </div>
         </button>
 
         <button
           type="button"
-          onClick={() => onNavigate('lc_updates')}
+          onClick={() => onNavigate('profile')}
           className="group text-left bg-white hover:bg-[#F5F3EE] active:scale-[0.99] border border-[#D4D0C5] text-[#18201D] rounded-2xl p-6 sm:p-8 min-h-[152px] flex flex-col justify-between transition-all cursor-pointer"
         >
           <div className="w-12 h-12 rounded-xl bg-[#EEF2ED] text-[#14532D] flex items-center justify-center">
-            <ClipboardList className="w-6 h-6" />
+            <Building2 className="w-6 h-6" />
           </div>
           <div className="mt-6">
             <h2 className="text-xl sm:text-2xl font-bold text-[#18201D]">
-              LC1 Updates
+              My Village Profile
             </h2>
             <p className="text-sm text-[#55605B] mt-1.5">
-              Record up to 9 household members with date and remarks.
+              View or edit your village location and all 11 executive members.
             </p>
           </div>
         </button>

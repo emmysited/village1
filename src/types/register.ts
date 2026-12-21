@@ -94,13 +94,58 @@ export interface ResidentFormValues {
   photo_file_id: string;
 }
 
+export type AreaType = 'Sub County' | 'Town Council' | 'Division';
+
+export const AREA_TYPE_OPTIONS: AreaType[] = [
+  'Sub County',
+  'Town Council',
+  'Division',
+];
+
+export const EXECUTIVE_POSITIONS = [
+  'Chairperson',
+  'Vice Chairperson',
+  'General Secretary',
+  'Secretary Finance',
+  'Secretary Security',
+  'Secretary Production and Environment',
+  'Secretary Information and Education Affairs',
+  'Secretary Women and Public',
+  'Secretary Youth Affairs',
+  'Secretary People with Disability',
+  'Secretary Older Persons',
+] as const;
+
+export type ExecutivePosition = (typeof EXECUTIVE_POSITIONS)[number];
+
+export interface VillageProfile {
+  id?: string;
+  created_at?: string;
+  region: string;
+  district: string;
+  county_constituency: string;
+  area_type: AreaType;
+  area_name: string;
+  parish: string;
+  village: string;
+}
+
+export interface VillageExecutive {
+  id?: string;
+  profile_id?: string;
+  position: ExecutivePosition | string;
+  name: string;
+  tel: string;
+}
+
 export interface LcUpdateRecord {
   id?: string | number;
   created_at?: string;
+  resident_id?: string | number | null;
   update_date: string;
   member_no: number;
   member_name: string;
-  sex: string;
+  sex: string | null;
   remarks: string | null;
 }
 

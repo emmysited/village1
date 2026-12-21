@@ -1,6 +1,6 @@
 import { ArrowLeft, LogOut } from 'lucide-react';
 
-export type AppRoute = 'dashboard' | 'register' | 'search' | 'lc_updates';
+export type AppRoute = 'dashboard' | 'register' | 'search' | 'profile';
 
 interface TopBarProps {
   currentRoute: AppRoute;
@@ -71,14 +71,14 @@ export function TopBar({ currentRoute, onNavigate, onLogout, loggingOut }: TopBa
           </button>
           <button
             type="button"
-            onClick={() => onNavigate('lc_updates')}
+            onClick={() => onNavigate('profile')}
             className={`whitespace-nowrap shrink-0 py-1 border-b-2 transition-colors cursor-pointer ${
-              currentRoute === 'lc_updates'
+              currentRoute === 'profile'
                 ? 'border-[#14532D] text-[#18201D] font-semibold'
                 : 'border-transparent hover:text-[#18201D]'
             }`}
           >
-            LC1 Updates
+            My Village Profile
           </button>
         </nav>
 
