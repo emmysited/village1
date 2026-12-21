@@ -2,11 +2,13 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { AlertCircle, Loader2, LogOut, RefreshCw } from 'lucide-react';
 import { DashboardView } from './components/DashboardView';
+import { InstallAppView } from './components/InstallAppView';
 import { LoginView } from './components/LoginView';
 import { ResidentFormView } from './components/ResidentFormView';
 import { SearchResidentsView } from './components/SearchResidentsView';
 import { TopBar, type AppRoute } from './components/TopBar';
 import { VillageProfileView } from './components/VillageProfileView';
+import { usePWAInstall } from './hooks/usePWAInstall';
 import { supabase } from './lib/supabase';
 import {
   EXECUTIVE_POSITIONS,
@@ -15,9 +17,14 @@ import {
 } from './types/register';
 
 export default function App() {
+  const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
+
   const [session, setSession] = useState<Session | null>(null);
   const [checkingAuth, setCheckingAuth] = useState(true);
   const [loggingOut, setLoggingOut] = useState(false);
+
+  // Remembered in memory for the current session only; resets on logout / next login
+  const [installStepDismissed, setInstallStepDismissed] = useState(false);
 
   const [checkingProfile, setCheckingProfile] = useState(false);
   const [profileChecked, setProfileChecked] = useState(false);
@@ -55,6 +62,7 @@ export default function App() {
       setSession(nextSession);
       if (!nextSession) {
         profileCacheRef.current = { loaded: false, profile: null, executives: [] };
+        setInstallStepDismissed(false);
         setCurrentRoute('dashboard');
         setTotalResidents(null);
         setVillageProfile(null);
@@ -187,6 +195,7 @@ export default function App() {
       await supabase.auth.signOut();
       profileCacheRef.current = { loaded: false, profile: null, executives: [] };
       setSession(null);
+      setInstallStepDismissed(false);
       setVillageProfile(null);
       setVillageExecutives([]);
       setProfileChecked(false);
@@ -215,6 +224,18 @@ export default function App() {
   // Nothing else shows until logged in
   if (!session) {
     return <LoginView />;
+  }
+
+  // Show full-screen install prompt after login (skipped when already installed / standalone mode)
+  if (!isInstalled && !installStepDismissed) {
+    return (
+      <InstallAppView
+        isIOS={isIOS}
+        isInstallable={isInstallable}
+        onInstall={install}
+        onContinue={() => setInstallStepDismissed(true)}
+      />
+    );
   }
 
   // Show loading spinner until the shared village profile check completes (prevents flashing the profile page)
