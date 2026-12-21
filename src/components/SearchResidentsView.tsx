@@ -24,6 +24,8 @@ interface SearchResidentsViewProps {
   villageExecutives: VillageExecutive[];
   onBack: () => void;
   onDataChanged: () => void;
+  isReadOnly?: boolean;
+  onSubscriptionExpired?: () => void;
 }
 
 function DetailRow({
@@ -55,6 +57,8 @@ export function SearchResidentsView({
   villageExecutives,
   onBack,
   onDataChanged,
+  isReadOnly = false,
+  onSubscriptionExpired,
 }: SearchResidentsViewProps) {
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<Resident[]>([]);
@@ -131,11 +135,13 @@ export function SearchResidentsView({
     window.print();
   }
 
-  if (selectedResident && isEditing) {
+  if (selectedResident && isEditing && !isReadOnly) {
     return (
       <ResidentFormView
         villageProfile={villageProfile}
         initialResident={selectedResident}
+        isReadOnly={isReadOnly}
+        onSubscriptionExpired={onSubscriptionExpired}
         onSaved={(updated) => {
           if (updated) {
             setSelectedResident(updated);
@@ -188,17 +194,19 @@ export function SearchResidentsView({
             </div>
 
             <div className="flex flex-wrap items-center gap-3 w-full sm:w-auto">
-              <button
-                type="button"
-                onClick={() => {
-                  setJustSavedEdit(false);
-                  setIsEditing(true);
-                }}
-                className="flex-1 sm:flex-initial min-h-[48px] px-5 py-3 rounded-xl border border-[#D4D0C5] bg-white hover:bg-[#F3F1EC] text-[#18201D] font-semibold text-sm flex items-center justify-center gap-2 cursor-pointer"
-              >
-                <Edit3 className="w-4 h-4" />
-                <span>Edit</span>
-              </button>
+              {!isReadOnly && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setJustSavedEdit(false);
+                    setIsEditing(true);
+                  }}
+                  className="flex-1 sm:flex-initial min-h-[48px] px-5 py-3 rounded-xl border border-[#D4D0C5] bg-white hover:bg-[#F3F1EC] text-[#18201D] font-semibold text-sm flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <Edit3 className="w-4 h-4" />
+                  <span>Edit</span>
+                </button>
+              )}
 
               <button
                 type="button"
@@ -439,7 +447,11 @@ export function SearchResidentsView({
               </div>
 
               {selectedResident.id !== undefined && (
-                <ResidentLcUpdatesSection residentId={selectedResident.id} />
+                <ResidentLcUpdatesSection
+                  residentId={selectedResident.id}
+                  isReadOnly={isReadOnly}
+                  onSubscriptionExpired={onSubscriptionExpired}
+                />
               )}
             </div>
           )}

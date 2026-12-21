@@ -10,6 +10,7 @@ import {
   Users,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
+import { getSaveErrorMessage, SUBSCRIPTION_EXPIRED_SAVE_ERROR } from '../lib/subscription';
 import {
   AREA_TYPE_OPTIONS,
   EXECUTIVE_POSITIONS,
@@ -26,6 +27,8 @@ interface VillageProfileViewProps {
   onBack?: () => void;
   onLogout?: () => void;
   loggingOut?: boolean;
+  isReadOnly?: boolean;
+  onSubscriptionExpired?: () => void;
 }
 
 interface ExecutiveDraft {
@@ -55,6 +58,8 @@ export function VillageProfileView({
   onBack,
   onLogout,
   loggingOut = false,
+  isReadOnly = false,
+  onSubscriptionExpired,
 }: VillageProfileViewProps) {
   const [region, setRegion] = useState(existingProfile?.region ?? '');
   const [district, setDistrict] = useState(existingProfile?.district ?? '');
@@ -98,6 +103,11 @@ export function VillageProfileView({
     e.preventDefault();
     setErrorMessage(null);
     setSavedNotice(false);
+
+    if (isReadOnly) {
+      setErrorMessage(SUBSCRIPTION_EXPIRED_SAVE_ERROR);
+      return;
+    }
 
     if (
       !region.trim() ||
@@ -143,7 +153,7 @@ export function VillageProfileView({
           .select()
           .single();
 
-        if (error) throw new Error(error.message);
+        if (error) throw error;
         savedProfile = data as VillageProfile;
       } else {
         const { data, error } = await supabase
@@ -152,7 +162,7 @@ export function VillageProfileView({
           .select()
           .single();
 
-        if (error) throw new Error(error.message);
+        if (error) throw error;
         savedProfile = data as VillageProfile;
       }
 
@@ -183,7 +193,7 @@ export function VillageProfileView({
         );
 
         for (const res of updateResults) {
-          if (res.error) throw new Error(res.error.message);
+          if (res.error) throw res.error;
           savedExecList.push(res.data as VillageExecutive);
         }
       }
@@ -201,7 +211,7 @@ export function VillageProfileView({
           .insert(insertPayload)
           .select();
 
-        if (insertErr) throw new Error(insertErr.message);
+        if (insertErr) throw insertErr;
         if (insertedRows) {
           savedExecList.push(...(insertedRows as VillageExecutive[]));
         }
@@ -216,11 +226,14 @@ export function VillageProfileView({
       setSavedNotice(true);
       onSaved(savedProfile, orderedExecs);
     } catch (err) {
-      setErrorMessage(
-        err instanceof Error
-          ? err.message
-          : 'Could not save village profile. Please try again.'
+      const { message, isSubscriptionError } = getSaveErrorMessage(
+        err,
+        'Could not save village profile. Please try again.'
       );
+      if (isSubscriptionError) {
+        onSubscriptionExpired?.();
+      }
+      setErrorMessage(message);
     } finally {
       setSaving(false);
     }
@@ -530,23 +543,25 @@ export function VillageProfileView({
           )}
 
           <div className="flex flex-col sm:flex-row gap-3 pt-2 pb-6">
-            <button
-              type="submit"
-              disabled={saving}
-              className="flex-1 min-h-[56px] px-6 py-4 rounded-xl bg-[#14532D] hover:bg-[#166534] active:scale-[0.99] disabled:opacity-60 text-white font-bold text-lg flex items-center justify-center gap-2.5 transition-all cursor-pointer shadow-sm"
-            >
-              {saving ? (
-                <>
-                  <Loader2 className="w-5 h-5 animate-spin" />
-                  <span>Saving...</span>
-                </>
-              ) : (
-                <>
-                  <Save className="w-5 h-5" />
-                  <span>{isGateMode ? 'Save Village Profile' : 'Save Changes'}</span>
-                </>
-              )}
-            </button>
+            {!isReadOnly && (
+              <button
+                type="submit"
+                disabled={saving}
+                className="flex-1 min-h-[56px] px-6 py-4 rounded-xl bg-[#14532D] hover:bg-[#166534] active:scale-[0.99] disabled:opacity-60 text-white font-bold text-lg flex items-center justify-center gap-2.5 transition-all cursor-pointer shadow-sm"
+              >
+                {saving ? (
+                  <>
+                    <Loader2 className="w-5 h-5 animate-spin" />
+                    <span>Saving...</span>
+                  </>
+                ) : (
+                  <>
+                    <Save className="w-5 h-5" />
+                    <span>{isGateMode ? 'Save Village Profile' : 'Save Changes'}</span>
+                  </>
+                )}
+              </button>
+            )}
 
             {!isGateMode && onBack && (
               <button

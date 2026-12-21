@@ -1,4 +1,5 @@
 import { AlertCircle, Building2, RefreshCw, Search, UserPlus, Users } from 'lucide-react';
+import type { SubscriptionStatus } from '../lib/subscription';
 import type { VillageProfile } from '../types/register';
 import type { AppRoute } from './TopBar';
 
@@ -10,6 +11,8 @@ interface DashboardViewProps {
   onNavigate: (route: AppRoute) => void;
   userEmail?: string;
   villageProfile: VillageProfile;
+  subscriptionStatus: SubscriptionStatus;
+  onOpenPaymentPopup: () => void;
 }
 
 export function DashboardView({
@@ -20,7 +23,11 @@ export function DashboardView({
   onNavigate,
   userEmail,
   villageProfile,
+  subscriptionStatus,
+  onOpenPaymentPopup,
 }: DashboardViewProps) {
+  const isReadOnly = subscriptionStatus.isExpired;
+
   return (
     <main className="max-w-6xl mx-auto px-4 sm:px-6 py-6 sm:py-10 space-y-6 sm:space-y-8">
       {/* Summary Header & Total Residents */}
@@ -41,8 +48,31 @@ export function DashboardView({
             Dashboard
           </h1>
           <p className="text-sm sm:text-base text-[#55605B] mt-1">
-            Choose an action below to register a person, look up records, or edit your village profile.
+            {isReadOnly
+              ? 'View-only mode. Renew your subscription to add or edit records.'
+              : 'Choose an action below to register a person, look up records, or edit your village profile.'}
           </p>
+
+          {subscriptionStatus.paidUntilDate && !subscriptionStatus.isExpired && (
+            <p className="text-xs sm:text-sm font-medium text-[#14532D] mt-2.5">
+              Subscription active until {subscriptionStatus.formattedPaidUntil}
+            </p>
+          )}
+
+          {subscriptionStatus.isExpired && (
+            <div className="mt-3 flex flex-wrap items-center gap-3">
+              <p className="text-xs sm:text-sm font-semibold text-[#991B1B]">
+                Subscription ended on {subscriptionStatus.formattedPaidUntil}
+              </p>
+              <button
+                type="button"
+                onClick={onOpenPaymentPopup}
+                className="text-xs sm:text-sm font-semibold text-[#14532D] underline hover:text-[#166534] cursor-pointer"
+              >
+                View payment instructions
+              </button>
+            </div>
+          )}
         </div>
 
         <div className="bg-[#F4F6F3] border border-[#DCE3DB] rounded-2xl px-6 py-5 flex items-center gap-4 shrink-0">
@@ -87,17 +117,36 @@ export function DashboardView({
         <button
           type="button"
           onClick={() => onNavigate('register')}
-          className="group text-left bg-[#14532D] hover:bg-[#166534] active:scale-[0.99] text-white rounded-2xl p-6 sm:p-8 min-h-[152px] flex flex-col justify-between transition-all cursor-pointer shadow-sm"
+          disabled={isReadOnly}
+          className={`group text-left rounded-2xl p-6 sm:p-8 min-h-[152px] flex flex-col justify-between transition-all shadow-sm ${
+            isReadOnly
+              ? 'bg-[#E5E3DD] border border-[#D4D0C5] text-[#6B7280] cursor-not-allowed opacity-80'
+              : 'bg-[#14532D] hover:bg-[#166534] active:scale-[0.99] text-white cursor-pointer'
+          }`}
         >
-          <div className="w-12 h-12 rounded-xl bg-white/15 flex items-center justify-center">
-            <UserPlus className="w-6 h-6 text-white" />
+          <div
+            className={`w-12 h-12 rounded-xl flex items-center justify-center ${
+              isReadOnly ? 'bg-[#D4D0C5]/60 text-[#6B7280]' : 'bg-white/15 text-white'
+            }`}
+          >
+            <UserPlus className="w-6 h-6" />
           </div>
           <div className="mt-6">
-            <h2 className="text-xl sm:text-2xl font-bold text-white">
+            <h2
+              className={`text-xl sm:text-2xl font-bold ${
+                isReadOnly ? 'text-[#4B5563]' : 'text-white'
+              }`}
+            >
               Register Resident
             </h2>
-            <p className="text-sm text-white/85 mt-1.5">
-              Add a new resident with photo, National ID, and household details.
+            <p
+              className={`text-sm mt-1.5 ${
+                isReadOnly ? 'text-[#6B7280]' : 'text-white/85'
+              }`}
+            >
+              {isReadOnly
+                ? 'Disabled until monthly subscription is renewed.'
+                : 'Add a new resident with photo, National ID, and household details.'}
             </p>
           </div>
         </button>
@@ -115,7 +164,9 @@ export function DashboardView({
               Search Residents
             </h2>
             <p className="text-sm text-[#55605B] mt-1.5">
-              Find by name, NIN, VLG card number, or village. View, edit, update, or print.
+              {isReadOnly
+                ? 'Find by name, NIN, VLG card number, or village. View or print.'
+                : 'Find by name, NIN, VLG card number, or village. View, edit, update, or print.'}
             </p>
           </div>
         </button>

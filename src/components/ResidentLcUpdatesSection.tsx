@@ -10,6 +10,7 @@ import {
   X,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
+import { getSaveErrorMessage } from '../lib/subscription';
 import {
   getTodayDateInput,
   type LcMemberDraft,
@@ -18,6 +19,8 @@ import {
 
 interface ResidentLcUpdatesSectionProps {
   residentId: string | number;
+  isReadOnly?: boolean;
+  onSubscriptionExpired?: () => void;
 }
 
 function createInitialRows(count = 3): LcMemberDraft[] {
@@ -35,7 +38,11 @@ interface UpdateGroup {
   members: LcUpdateRecord[];
 }
 
-export function ResidentLcUpdatesSection({ residentId }: ResidentLcUpdatesSectionProps) {
+export function ResidentLcUpdatesSection({
+  residentId,
+  isReadOnly = false,
+  onSubscriptionExpired,
+}: ResidentLcUpdatesSectionProps) {
   const [updates, setUpdates] = useState<LcUpdateRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -202,7 +209,15 @@ export function ResidentLcUpdatesSection({ residentId }: ResidentLcUpdatesSectio
 
       const { error } = await supabase.from('lc_updates').insert(payload);
       if (error) {
-        throw new Error(error.message);
+        const { message, isSubscriptionError } = getSaveErrorMessage(
+          error,
+          'Could not save LC update. Please try again.'
+        );
+        if (isSubscriptionError) {
+          onSubscriptionExpired?.();
+        }
+        setFormError(message);
+        return;
       }
 
       setSavedNotice(true);
@@ -211,9 +226,14 @@ export function ResidentLcUpdatesSection({ residentId }: ResidentLcUpdatesSectio
       setRemarks('');
       await loadResidentUpdates();
     } catch (err) {
-      setFormError(
-        err instanceof Error ? err.message : 'Could not save LC update. Please try again.'
+      const { message, isSubscriptionError } = getSaveErrorMessage(
+        err,
+        'Could not save LC update. Please try again.'
       );
+      if (isSubscriptionError) {
+        onSubscriptionExpired?.();
+      }
+      setFormError(message);
     } finally {
       setSaving(false);
     }
@@ -234,34 +254,36 @@ export function ResidentLcUpdatesSection({ residentId }: ResidentLcUpdatesSectio
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            if (showForm) {
-              setShowForm(false);
-              setFormError(null);
-            } else {
-              handleOpenForm();
-            }
-          }}
-          className={`min-h-[46px] px-5 py-2.5 rounded-xl font-semibold text-sm flex items-center gap-2 cursor-pointer transition-colors ${
-            showForm
-              ? 'border border-[#D4D0C5] bg-white hover:bg-[#F3F1EC] text-[#18201D]'
-              : 'bg-[#14532D] hover:bg-[#166534] text-white'
-          }`}
-        >
-          {showForm ? (
-            <>
-              <X className="w-4 h-4" />
-              <span>Close Form</span>
-            </>
-          ) : (
-            <>
-              <Plus className="w-4 h-4" />
-              <span>Add update</span>
-            </>
-          )}
-        </button>
+        {!isReadOnly && (
+          <button
+            type="button"
+            onClick={() => {
+              if (showForm) {
+                setShowForm(false);
+                setFormError(null);
+              } else {
+                handleOpenForm();
+              }
+            }}
+            className={`min-h-[46px] px-5 py-2.5 rounded-xl font-semibold text-sm flex items-center gap-2 cursor-pointer transition-colors ${
+              showForm
+                ? 'border border-[#D4D0C5] bg-white hover:bg-[#F3F1EC] text-[#18201D]'
+                : 'bg-[#14532D] hover:bg-[#166534] text-white'
+            }`}
+          >
+            {showForm ? (
+              <>
+                <X className="w-4 h-4" />
+                <span>Close Form</span>
+              </>
+            ) : (
+              <>
+                <Plus className="w-4 h-4" />
+                <span>Add update</span>
+              </>
+            )}
+          </button>
+        )}
       </div>
 
       {savedNotice && (
@@ -274,7 +296,7 @@ export function ResidentLcUpdatesSection({ residentId }: ResidentLcUpdatesSectio
         </div>
       )}
 
-      {showForm && (
+      {showForm && !isReadOnly && (
         <form
           onSubmit={handleSubmit}
           className="p-4 sm:p-5 rounded-2xl border border-[#DCE3DB] bg-[#FAF9F6] space-y-5"
@@ -481,7 +503,9 @@ export function ResidentLcUpdatesSection({ residentId }: ResidentLcUpdatesSectio
         </div>
       ) : groupedUpdates.length === 0 ? (
         <div className="py-6 text-center text-sm text-[#55605B]">
-          No updates recorded for this resident yet. Tap &quot;Add update&quot; to record one.
+          {isReadOnly
+            ? 'No updates recorded for this resident yet.'
+            : 'No updates recorded for this resident yet. Tap "Add update" to record one.'}
         </div>
       ) : (
         <div className="space-y-4">

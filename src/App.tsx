@@ -9,10 +9,16 @@ import { LegalPageView } from './components/LegalPageView';
 import { LoginView } from './components/LoginView';
 import { ResidentFormView } from './components/ResidentFormView';
 import { SearchResidentsView } from './components/SearchResidentsView';
+import { SubscriptionModal } from './components/SubscriptionModal';
 import { TermsAcceptanceView } from './components/TermsAcceptanceView';
 import { TopBar, type AppRoute } from './components/TopBar';
 import { VillageProfileView } from './components/VillageProfileView';
 import { usePWAInstall } from './hooks/usePWAInstall';
+import {
+  evaluateSubscription,
+  type SubscriptionRecord,
+  type SubscriptionStatus,
+} from './lib/subscription';
 import { supabase } from './lib/supabase';
 import {
   EXECUTIVE_POSITIONS,
@@ -65,6 +71,19 @@ export default function App() {
   const [loadingCount, setLoadingCount] = useState(false);
   const [countError, setCountError] = useState<string | null>(null);
 
+  // Subscription state (read-only from table `subscription`, checked on every login & app open)
+  const [checkingSubscription, setCheckingSubscription] = useState(false);
+  const [subscriptionChecked, setSubscriptionChecked] = useState(false);
+  const [subscriptionStatus, setSubscriptionStatus] = useState<SubscriptionStatus>(() =>
+    evaluateSubscription(null)
+  );
+  const [expiredPopupDismissed, setExpiredPopupDismissed] = useState(false);
+  const [reminderPopupDismissed, setReminderPopupDismissed] = useState(false);
+  const [checkingPayment, setCheckingPayment] = useState(false);
+  const [paymentNotConfirmed, setPaymentNotConfirmed] = useState(false);
+  const [paymentCheckError, setPaymentCheckError] = useState<string | null>(null);
+  const subscriptionFetchedForUserRef = useRef<string | null>(null);
+
   useEffect(() => {
     let mounted = true;
 
@@ -79,6 +98,7 @@ export default function App() {
       if (!nextSession) {
         termsCacheRef.current = { userId: null, accepted: false };
         profileCacheRef.current = { loaded: false, profile: null, executives: [] };
+        subscriptionFetchedForUserRef.current = null;
         setTermsChecked(false);
         setTermsAccepted(false);
         setCheckingTerms(false);
@@ -91,6 +111,14 @@ export default function App() {
         setProfileChecked(false);
         setCheckingProfile(false);
         setProfileError(null);
+        setCheckingSubscription(false);
+        setSubscriptionChecked(false);
+        setSubscriptionStatus(evaluateSubscription(null));
+        setExpiredPopupDismissed(false);
+        setReminderPopupDismissed(false);
+        setCheckingPayment(false);
+        setPaymentNotConfirmed(false);
+        setPaymentCheckError(null);
       }
     });
 
@@ -221,6 +249,92 @@ export default function App() {
     }
   }, []);
 
+  const fetchSubscription = useCallback(async (reopenPopupIfExpired = false) => {
+    setCheckingSubscription(true);
+    try {
+      const { data, error } = await supabase
+        .from('subscription')
+        .select('monthly_fee_ugx, paid_until')
+        .limit(1);
+
+      if (error) {
+        throw new Error(error.message);
+      }
+
+      const row =
+        data && data.length > 0 ? (data[0] as SubscriptionRecord) : null;
+      const nextStatus = evaluateSubscription(row);
+      setSubscriptionStatus(nextStatus);
+      if (reopenPopupIfExpired && nextStatus.isExpired) {
+        setExpiredPopupDismissed(false);
+        setPaymentNotConfirmed(false);
+        setPaymentCheckError(null);
+      }
+      if (!nextStatus.isExpired) {
+        setPaymentNotConfirmed(false);
+        setPaymentCheckError(null);
+      }
+      setSubscriptionChecked(true);
+      return nextStatus;
+    } catch {
+      // Never write to subscription; gracefully keep app viewable if read fails
+      setSubscriptionChecked(true);
+      return null;
+    } finally {
+      setCheckingSubscription(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (userId && subscriptionFetchedForUserRef.current !== userId) {
+      subscriptionFetchedForUserRef.current = userId;
+      fetchSubscription(false);
+    }
+  }, [userId, fetchSubscription]);
+
+  const handleCheckPayment = useCallback(async () => {
+    const previousPaidUntil = subscriptionStatus.paidUntilDate;
+    setCheckingPayment(true);
+    setPaymentNotConfirmed(false);
+    setPaymentCheckError(null);
+
+    try {
+      const { data, error } = await supabase
+        .from('subscription')
+        .select('monthly_fee_ugx, paid_until')
+        .limit(1);
+
+      if (error) {
+        throw new Error(error.message);
+      }
+
+      const row =
+        data && data.length > 0 ? (data[0] as SubscriptionRecord) : null;
+      const nextStatus = evaluateSubscription(row);
+      setSubscriptionStatus(nextStatus);
+
+      const movedForward =
+        Boolean(nextStatus.paidUntilDate) &&
+        (!previousPaidUntil || nextStatus.paidUntilDate! > previousPaidUntil);
+
+      if (movedForward || !nextStatus.isExpired) {
+        setPaymentNotConfirmed(false);
+        setExpiredPopupDismissed(true);
+        setReminderPopupDismissed(true);
+      } else {
+        setPaymentNotConfirmed(true);
+      }
+    } catch (err) {
+      setPaymentCheckError(
+        err instanceof Error
+          ? err.message
+          : 'Could not check payment status. Please try again.'
+      );
+    } finally {
+      setCheckingPayment(false);
+    }
+  }, [subscriptionStatus.paidUntilDate]);
+
   const hasSession = Boolean(session);
 
   useEffect(() => {
@@ -264,6 +378,7 @@ export default function App() {
       await supabase.auth.signOut();
       termsCacheRef.current = { userId: null, accepted: false };
       profileCacheRef.current = { loaded: false, profile: null, executives: [] };
+      subscriptionFetchedForUserRef.current = null;
       setSession(null);
       setActiveLegalDoc(null);
       setTermsChecked(false);
@@ -276,6 +391,14 @@ export default function App() {
       setProfileChecked(false);
       setCheckingProfile(false);
       setProfileError(null);
+      setCheckingSubscription(false);
+      setSubscriptionChecked(false);
+      setSubscriptionStatus(evaluateSubscription(null));
+      setExpiredPopupDismissed(false);
+      setReminderPopupDismissed(false);
+      setCheckingPayment(false);
+      setPaymentNotConfirmed(false);
+      setPaymentCheckError(null);
       setCurrentRoute('dashboard');
     } finally {
       setLoggingOut(false);
@@ -283,6 +406,10 @@ export default function App() {
   }
 
   function handleNavigate(route: AppRoute) {
+    if (route === 'register' && subscriptionStatus.isExpired) {
+      setExpiredPopupDismissed(false);
+      return;
+    }
     setCurrentRoute(route);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
@@ -420,13 +547,17 @@ export default function App() {
     );
   }
 
-  // Show loading spinner until the shared village profile check completes (prevents flashing the profile page)
-  if (!profileChecked || checkingProfile) {
+  // Wait for initial shared village profile and subscription check before entering main app
+  if (!profileChecked || checkingProfile || !subscriptionChecked) {
     return (
       <div className="min-h-screen bg-[#F8F7F4] flex flex-col">
         <div className="flex-1 flex flex-col items-center justify-center gap-3 text-[#55605B]">
           <Loader2 className="w-8 h-8 animate-spin text-[#14532D]" />
-          <p className="text-sm font-medium">Loading village profile...</p>
+          <p className="text-sm font-medium">
+            {!subscriptionChecked
+              ? 'Checking subscription...'
+              : 'Loading village profile...'}
+          </p>
         </div>
         <LegalFooter onOpenLegal={handleOpenLegal} />
       </div>
@@ -481,6 +612,10 @@ export default function App() {
             existingProfile={null}
             existingExecutives={[]}
             isGateMode
+            isReadOnly={subscriptionStatus.isExpired}
+            onSubscriptionExpired={() => {
+              fetchSubscription(true);
+            }}
             onSaved={(savedProfile, savedExecs) => {
               profileCacheRef.current = {
                 loaded: true,
@@ -502,17 +637,26 @@ export default function App() {
     );
   }
 
+  const isReadOnly = subscriptionStatus.isExpired;
+  const showExpiredPopup = isReadOnly && !expiredPopupDismissed;
+  const showReminderPopup =
+    !isReadOnly && subscriptionStatus.isExpiringSoon && !reminderPopupDismissed;
+
+  const activeRoute: AppRoute =
+    isReadOnly && currentRoute === 'register' ? 'dashboard' : currentRoute;
+
   return (
     <div className="min-h-screen bg-[#F8F7F4] text-[#18201D] flex flex-col">
       <TopBar
-        currentRoute={currentRoute}
+        currentRoute={activeRoute}
         onNavigate={handleNavigate}
         onLogout={handleLogout}
         loggingOut={loggingOut}
+        isReadOnly={isReadOnly}
       />
 
       <div className="flex-1">
-        {currentRoute === 'dashboard' && (
+        {activeRoute === 'dashboard' && (
           <DashboardView
             totalResidents={totalResidents}
             loadingCount={loadingCount}
@@ -521,12 +665,22 @@ export default function App() {
             onNavigate={handleNavigate}
             userEmail={session.user?.email}
             villageProfile={villageProfile}
+            subscriptionStatus={subscriptionStatus}
+            onOpenPaymentPopup={() => {
+              setPaymentNotConfirmed(false);
+              setPaymentCheckError(null);
+              setExpiredPopupDismissed(false);
+            }}
           />
         )}
 
-        {currentRoute === 'register' && (
+        {activeRoute === 'register' && (
           <ResidentFormView
             villageProfile={villageProfile}
+            isReadOnly={isReadOnly}
+            onSubscriptionExpired={() => {
+              fetchSubscription(true);
+            }}
             onSaved={() => {
               fetchResidentCount();
             }}
@@ -534,20 +688,28 @@ export default function App() {
           />
         )}
 
-        {currentRoute === 'search' && (
+        {activeRoute === 'search' && (
           <SearchResidentsView
             villageProfile={villageProfile}
             villageExecutives={villageExecutives}
+            isReadOnly={isReadOnly}
+            onSubscriptionExpired={() => {
+              fetchSubscription(true);
+            }}
             onBack={() => handleNavigate('dashboard')}
             onDataChanged={fetchResidentCount}
           />
         )}
 
-        {currentRoute === 'profile' && (
+        {activeRoute === 'profile' && (
           <VillageProfileView
             existingProfile={villageProfile}
             existingExecutives={villageExecutives}
             isGateMode={false}
+            isReadOnly={isReadOnly}
+            onSubscriptionExpired={() => {
+              fetchSubscription(true);
+            }}
             onSaved={(savedProfile, savedExecs) => {
               profileCacheRef.current = {
                 loaded: true,
@@ -563,6 +725,34 @@ export default function App() {
       </div>
 
       <LegalFooter onOpenLegal={handleOpenLegal} />
+
+      {showExpiredPopup && (
+        <SubscriptionModal
+          status={subscriptionStatus}
+          mode="expired"
+          checkingPayment={checkingPayment}
+          paymentNotConfirmed={paymentNotConfirmed}
+          checkError={paymentCheckError}
+          onCheckPayment={handleCheckPayment}
+          onContinueReadOnly={() => setExpiredPopupDismissed(true)}
+          onDismissReminder={() => setReminderPopupDismissed(true)}
+          onLogout={handleLogout}
+          loggingOut={loggingOut}
+        />
+      )}
+
+      {showReminderPopup && (
+        <SubscriptionModal
+          status={subscriptionStatus}
+          mode="reminder"
+          checkingPayment={false}
+          paymentNotConfirmed={false}
+          checkError={null}
+          onCheckPayment={handleCheckPayment}
+          onContinueReadOnly={() => setExpiredPopupDismissed(true)}
+          onDismissReminder={() => setReminderPopupDismissed(true)}
+        />
+      )}
     </div>
   );
 }

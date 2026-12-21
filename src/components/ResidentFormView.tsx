@@ -12,6 +12,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { supabase, uploadTelegramFile } from '../lib/supabase';
+import { getSaveErrorMessage, SUBSCRIPTION_EXPIRED_SAVE_ERROR } from '../lib/subscription';
 import {
   createEmptyResidentForm,
   formValuesToPayload,
@@ -28,6 +29,8 @@ interface ResidentFormViewProps {
   initialResident?: Resident | null;
   onSaved: (savedResident?: Resident) => void;
   onBack: () => void;
+  isReadOnly?: boolean;
+  onSubscriptionExpired?: () => void;
 }
 
 const RESIDENTIAL_OPTIONS: Exclude<ResidentialStatus, ''>[] = [
@@ -64,6 +67,8 @@ export function ResidentFormView({
   initialResident,
   onSaved,
   onBack,
+  isReadOnly = false,
+  onSubscriptionExpired,
 }: ResidentFormViewProps) {
   const isEditing = Boolean(initialResident?.id);
 
@@ -233,6 +238,11 @@ export function ResidentFormView({
     setErrorMessage(null);
     setSavedNotice(false);
 
+    if (isReadOnly) {
+      setErrorMessage(SUBSCRIPTION_EXPIRED_SAVE_ERROR);
+      return;
+    }
+
     if (!values.name.trim()) {
       setErrorMessage('Please enter the resident full name before saving.');
       return;
@@ -278,7 +288,7 @@ export function ResidentFormView({
           .single();
 
         if (error) {
-          throw new Error(error.message);
+          throw error;
         }
 
         setSavedNotice(true);
@@ -291,16 +301,21 @@ export function ResidentFormView({
           .single();
 
         if (error) {
-          throw new Error(error.message);
+          throw error;
         }
 
         setSavedNotice(true);
         onSaved(data as Resident);
       }
     } catch (err) {
-      setErrorMessage(
-        err instanceof Error ? err.message : 'Could not save resident record. Please try again.'
+      const { message, isSubscriptionError } = getSaveErrorMessage(
+        err,
+        'Could not save resident record. Please try again.'
       );
+      if (isSubscriptionError) {
+        onSubscriptionExpired?.();
+      }
+      setErrorMessage(message);
     } finally {
       setSaving(false);
     }
@@ -1194,6 +1209,7 @@ export function ResidentFormView({
           <button
             type="submit"
             disabled={
+              isReadOnly ||
               saving ||
               uploadingPhoto ||
               uploadingNidFront ||

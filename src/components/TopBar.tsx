@@ -7,9 +7,16 @@ interface TopBarProps {
   onNavigate: (route: AppRoute) => void;
   onLogout: () => void;
   loggingOut: boolean;
+  isReadOnly?: boolean;
 }
 
-export function TopBar({ currentRoute, onNavigate, onLogout, loggingOut }: TopBarProps) {
+export function TopBar({
+  currentRoute,
+  onNavigate,
+  onLogout,
+  loggingOut,
+  isReadOnly = false,
+}: TopBarProps) {
   return (
     <header className="no-print sticky top-0 z-30 h-14 bg-white/95 backdrop-blur-md border-b border-[#E2DFD7]">
       <div className="max-w-6xl mx-auto h-full px-4 sm:px-6 flex items-center justify-between gap-4 sm:gap-8">
@@ -47,17 +54,19 @@ export function TopBar({ currentRoute, onNavigate, onLogout, loggingOut }: TopBa
           >
             Dashboard
           </button>
-          <button
-            type="button"
-            onClick={() => onNavigate('register')}
-            className={`whitespace-nowrap shrink-0 py-1 border-b-2 transition-colors cursor-pointer ${
-              currentRoute === 'register'
-                ? 'border-[#14532D] text-[#18201D] font-semibold'
-                : 'border-transparent hover:text-[#18201D]'
-            }`}
-          >
-            Register Resident
-          </button>
+          {!isReadOnly && (
+            <button
+              type="button"
+              onClick={() => onNavigate('register')}
+              className={`whitespace-nowrap shrink-0 py-1 border-b-2 transition-colors cursor-pointer ${
+                currentRoute === 'register'
+                  ? 'border-[#14532D] text-[#18201D] font-semibold'
+                  : 'border-transparent hover:text-[#18201D]'
+              }`}
+            >
+              Register Resident
+            </button>
+          )}
           <button
             type="button"
             onClick={() => onNavigate('search')}
