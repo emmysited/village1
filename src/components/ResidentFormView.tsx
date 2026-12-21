@@ -75,6 +75,7 @@ export function ResidentFormView({
   const [thumbPreviewUrl, setThumbPreviewUrl] = useState<string | null>(null);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [uploadingThumb, setUploadingThumb] = useState(false);
+  const [residentConsented, setResidentConsented] = useState(false);
   const [saving, setSaving] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -86,6 +87,7 @@ export function ResidentFormView({
     setValues(buildInitialValues(initialResident, villageProfile));
     setPhotoPreviewUrl(null);
     setThumbPreviewUrl(null);
+    setResidentConsented(false);
     setSavedNotice(false);
     setErrorMessage(null);
   }, [initialResident, villageProfile]);
@@ -194,6 +196,7 @@ export function ResidentFormView({
     if (thumbPreviewUrl) URL.revokeObjectURL(thumbPreviewUrl);
     setPhotoPreviewUrl(null);
     setThumbPreviewUrl(null);
+    setResidentConsented(false);
     setSavedNotice(false);
     setErrorMessage(null);
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -211,6 +214,13 @@ export function ResidentFormView({
 
     if (uploadingPhoto || uploadingThumb) {
       setErrorMessage('Please wait for the photo or thumbprint upload to finish.');
+      return;
+    }
+
+    if (!isEditing && !residentConsented) {
+      setErrorMessage(
+        'Please confirm that the resident (or parent/guardian) has consented before saving.'
+      );
       return;
     }
 
@@ -1012,6 +1022,51 @@ export function ResidentFormView({
           </div>
         </section>
 
+        {/* Resident Consent Notice */}
+        {!isEditing && (
+          <section className="bg-white border border-[#D4D0C5] rounded-2xl p-5 sm:p-6 space-y-4">
+            <h2 className="text-base font-bold text-[#18201D]">
+              10. Resident Consent Notice
+            </h2>
+            <p className="text-sm text-[#2D3833] leading-relaxed">
+              The information collected on this form (including photo and thumbprint) is kept in
+              the official Local Council I village register for community administration, security
+              and service delivery. Only authorized LC officers can access it. It will not be sold
+              or used for advertising, and records for anyone under 18 require a parent or
+              guardian&apos;s consent. Residents may ask the LC1 Chairperson to see, correct, or
+              delete their information.
+            </p>
+
+            <button
+              type="button"
+              role="checkbox"
+              aria-checked={residentConsented}
+              onClick={() => {
+                setResidentConsented((prev) => !prev);
+                if (errorMessage) setErrorMessage(null);
+              }}
+              className={`w-full min-h-[56px] px-4 py-3.5 rounded-xl border text-left font-semibold text-sm sm:text-base flex items-center gap-3 transition-colors cursor-pointer ${
+                residentConsented
+                  ? 'bg-[#EEF5F0] border-[#14532D] text-[#14532D]'
+                  : 'bg-[#FAF9F6] border-[#D4D0C5] text-[#18201D] hover:bg-[#F1EFE9]'
+              }`}
+            >
+              <span
+                className={`w-6 h-6 rounded-md border flex items-center justify-center shrink-0 ${
+                  residentConsented
+                    ? 'bg-[#14532D] border-[#14532D] text-white'
+                    : 'bg-white border-[#9CA3AF]'
+                }`}
+              >
+                {residentConsented && <Check className="w-4 h-4 stroke-[3]" />}
+              </span>
+              <span>
+                Resident (or parent/guardian) has consented to the collection of this information
+              </span>
+            </button>
+          </section>
+        )}
+
         {/* Save Actions */}
         {savedNotice && (
           <div
@@ -1036,8 +1091,13 @@ export function ResidentFormView({
         <div className="flex flex-col sm:flex-row gap-3 pt-2 pb-6">
           <button
             type="submit"
-            disabled={saving || uploadingPhoto || uploadingThumb}
-            className="flex-1 min-h-[56px] px-6 py-4 rounded-xl bg-[#14532D] hover:bg-[#166534] active:scale-[0.99] disabled:opacity-60 text-white font-bold text-lg flex items-center justify-center gap-2.5 transition-all cursor-pointer shadow-sm"
+            disabled={
+              saving ||
+              uploadingPhoto ||
+              uploadingThumb ||
+              (!isEditing && !residentConsented)
+            }
+            className="flex-1 min-h-[56px] px-6 py-4 rounded-xl bg-[#14532D] hover:bg-[#166534] active:scale-[0.99] disabled:opacity-60 disabled:cursor-not-allowed text-white font-bold text-lg flex items-center justify-center gap-2.5 transition-all cursor-pointer shadow-sm"
           >
             {saving ? (
               <>

@@ -33,7 +33,7 @@ export function InstallAppView({
   }
 
   return (
-    <div className="min-h-screen bg-[#F8F7F4] flex flex-col items-center justify-center px-5 py-10">
+    <div className="flex-1 bg-[#F8F7F4] flex flex-col items-center justify-center px-5 py-10">
       <div className="w-full max-w-md bg-white border border-[#E2DFD7] rounded-2xl p-7 sm:p-9 shadow-sm text-center">
         <div className="w-16 h-16 rounded-2xl bg-[#14532d] text-white flex items-center justify-center mx-auto mb-5">
           <BookOpenCheck className="w-9 h-9" />

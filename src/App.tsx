@@ -3,9 +3,13 @@ import type { Session } from '@supabase/supabase-js';
 import { AlertCircle, Loader2, LogOut, RefreshCw } from 'lucide-react';
 import { DashboardView } from './components/DashboardView';
 import { InstallAppView } from './components/InstallAppView';
+import { TERMS_VERSION } from './components/LegalContent';
+import { LegalFooter, type LegalDoc } from './components/LegalFooter';
+import { LegalPageView } from './components/LegalPageView';
 import { LoginView } from './components/LoginView';
 import { ResidentFormView } from './components/ResidentFormView';
 import { SearchResidentsView } from './components/SearchResidentsView';
+import { TermsAcceptanceView } from './components/TermsAcceptanceView';
 import { TopBar, type AppRoute } from './components/TopBar';
 import { VillageProfileView } from './components/VillageProfileView';
 import { usePWAInstall } from './hooks/usePWAInstall';
@@ -22,6 +26,18 @@ export default function App() {
   const [session, setSession] = useState<Session | null>(null);
   const [checkingAuth, setCheckingAuth] = useState(true);
   const [loggingOut, setLoggingOut] = useState(false);
+
+  const [activeLegalDoc, setActiveLegalDoc] = useState<LegalDoc | null>(null);
+
+  // Terms acceptance gate state (checked immediately after login, before anything else)
+  const [checkingTerms, setCheckingTerms] = useState(false);
+  const [termsChecked, setTermsChecked] = useState(false);
+  const [termsAccepted, setTermsAccepted] = useState(false);
+  const [termsError, setTermsError] = useState<string | null>(null);
+  const termsCacheRef = useRef<{ userId: string | null; accepted: boolean }>({
+    userId: null,
+    accepted: false,
+  });
 
   // Remembered in memory for the current session only; resets on logout / next login
   const [installStepDismissed, setInstallStepDismissed] = useState(false);
@@ -61,7 +77,12 @@ export default function App() {
     const { data: authListener } = supabase.auth.onAuthStateChange((_event, nextSession) => {
       setSession(nextSession);
       if (!nextSession) {
+        termsCacheRef.current = { userId: null, accepted: false };
         profileCacheRef.current = { loaded: false, profile: null, executives: [] };
+        setTermsChecked(false);
+        setTermsAccepted(false);
+        setCheckingTerms(false);
+        setTermsError(null);
         setInstallStepDismissed(false);
         setCurrentRoute('dashboard');
         setTotalResidents(null);
@@ -78,6 +99,54 @@ export default function App() {
       authListener.subscription.unsubscribe();
     };
   }, []);
+
+  const userId = session?.user?.id ?? null;
+
+  const fetchTermsAcceptance = useCallback(async (forceRefresh = false) => {
+    if (!userId) return;
+
+    if (!forceRefresh && termsCacheRef.current.userId === userId && termsCacheRef.current.accepted) {
+      setTermsAccepted(true);
+      setTermsChecked(true);
+      setCheckingTerms(false);
+      return;
+    }
+
+    setCheckingTerms(true);
+    setTermsError(null);
+    try {
+      const { data, error } = await supabase
+        .from('terms_acceptance')
+        .select('terms_version')
+        .eq('user_id', userId)
+        .eq('terms_version', TERMS_VERSION)
+        .limit(1);
+
+      if (error) {
+        throw new Error(error.message);
+      }
+
+      const accepted = Boolean(data && data.length > 0);
+      termsCacheRef.current = { userId, accepted };
+      setTermsAccepted(accepted);
+      setTermsChecked(true);
+    } catch (err) {
+      setTermsError(
+        err instanceof Error ? err.message : 'Unable to check terms acceptance.'
+      );
+      setTermsChecked(true);
+    } finally {
+      setCheckingTerms(false);
+    }
+  }, [userId]);
+
+  useEffect(() => {
+    if (userId) {
+      if (termsCacheRef.current.userId !== userId || !termsCacheRef.current.accepted) {
+        fetchTermsAcceptance(false);
+      }
+    }
+  }, [userId, fetchTermsAcceptance]);
 
   const fetchVillageProfile = useCallback(async (forceRefresh = false) => {
     if (!forceRefresh && profileCacheRef.current.loaded) {
@@ -155,13 +224,13 @@ export default function App() {
   const hasSession = Boolean(session);
 
   useEffect(() => {
-    if (hasSession && !profileCacheRef.current.loaded) {
+    if (hasSession && termsAccepted && !profileCacheRef.current.loaded) {
       fetchVillageProfile(false);
     }
-  }, [hasSession, fetchVillageProfile]);
+  }, [hasSession, termsAccepted, fetchVillageProfile]);
 
   const fetchResidentCount = useCallback(async () => {
-    if (!session || !villageProfile) return;
+    if (!session || !termsAccepted || !villageProfile) return;
     setLoadingCount(true);
     setCountError(null);
     try {
@@ -181,20 +250,26 @@ export default function App() {
     } finally {
       setLoadingCount(false);
     }
-  }, [session, villageProfile]);
+  }, [session, termsAccepted, villageProfile]);
 
   useEffect(() => {
-    if (session && villageProfile) {
+    if (session && termsAccepted && villageProfile) {
       fetchResidentCount();
     }
-  }, [session, villageProfile, fetchResidentCount]);
+  }, [session, termsAccepted, villageProfile, fetchResidentCount]);
 
   async function handleLogout() {
     setLoggingOut(true);
     try {
       await supabase.auth.signOut();
+      termsCacheRef.current = { userId: null, accepted: false };
       profileCacheRef.current = { loaded: false, profile: null, executives: [] };
       setSession(null);
+      setActiveLegalDoc(null);
+      setTermsChecked(false);
+      setTermsAccepted(false);
+      setCheckingTerms(false);
+      setTermsError(null);
       setInstallStepDismissed(false);
       setVillageProfile(null);
       setVillageExecutives([]);
@@ -212,38 +287,148 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
+  function handleOpenLegal(doc: LegalDoc) {
+    setActiveLegalDoc(doc);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  // Standalone Terms of Use / Privacy Policy pages (reachable from footer of every page)
+  if (activeLegalDoc) {
+    return (
+      <div className="min-h-screen flex flex-col bg-[#F8F7F4]">
+        <LegalPageView
+          doc={activeLegalDoc}
+          onBack={() => setActiveLegalDoc(null)}
+        />
+        <LegalFooter onOpenLegal={handleOpenLegal} />
+      </div>
+    );
+  }
+
   if (checkingAuth) {
     return (
-      <div className="min-h-screen bg-[#F8F7F4] flex flex-col items-center justify-center gap-3 text-[#55605B]">
-        <Loader2 className="w-8 h-8 animate-spin text-[#14532D]" />
-        <p className="text-sm font-medium">Checking session...</p>
+      <div className="min-h-screen bg-[#F8F7F4] flex flex-col">
+        <div className="flex-1 flex flex-col items-center justify-center gap-3 text-[#55605B]">
+          <Loader2 className="w-8 h-8 animate-spin text-[#14532D]" />
+          <p className="text-sm font-medium">Checking session...</p>
+        </div>
+        <LegalFooter onOpenLegal={handleOpenLegal} />
       </div>
     );
   }
 
   // Nothing else shows until logged in
   if (!session) {
-    return <LoginView />;
+    return (
+      <div className="min-h-screen bg-[#F8F7F4] flex flex-col">
+        <div className="flex-1 flex flex-col">
+          <LoginView />
+        </div>
+        <LegalFooter onOpenLegal={handleOpenLegal} />
+      </div>
+    );
   }
 
-  // Show full-screen install prompt after login (skipped when already installed / standalone mode)
+  // Check terms acceptance right after login, before anything else
+  if (!termsChecked || checkingTerms) {
+    return (
+      <div className="min-h-screen bg-[#F8F7F4] flex flex-col">
+        <div className="flex-1 flex flex-col items-center justify-center gap-3 text-[#55605B]">
+          <Loader2 className="w-8 h-8 animate-spin text-[#14532D]" />
+          <p className="text-sm font-medium">Checking Terms of Use...</p>
+        </div>
+        <LegalFooter onOpenLegal={handleOpenLegal} />
+      </div>
+    );
+  }
+
+  if (termsError && !termsAccepted) {
+    return (
+      <div className="min-h-screen bg-[#F8F7F4] flex flex-col">
+        <div className="flex-1 flex flex-col items-center justify-center px-4 py-10">
+          <div className="w-full max-w-md bg-white border border-[#E2DFD7] rounded-2xl p-6 space-y-4">
+            <div className="flex items-start gap-3 text-[#991B1B]">
+              <AlertCircle className="w-6 h-6 shrink-0 mt-0.5" />
+              <div>
+                <h1 className="text-lg font-bold text-[#18201D]">
+                  Could not check Terms acceptance
+                </h1>
+                <p className="text-sm text-[#991B1B] mt-1">{termsError}</p>
+              </div>
+            </div>
+            <div className="flex flex-col sm:flex-row gap-3 pt-2">
+              <button
+                type="button"
+                onClick={() => fetchTermsAcceptance(true)}
+                className="flex-1 min-h-[48px] px-4 py-2.5 rounded-xl bg-[#14532D] hover:bg-[#166534] text-white font-semibold text-sm flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <RefreshCw className="w-4 h-4" />
+                <span>Try Again</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleLogout}
+                disabled={loggingOut}
+                className="min-h-[48px] px-4 py-2.5 rounded-xl border border-[#D4D0C5] bg-white hover:bg-[#F3F1EC] text-[#18201D] font-semibold text-sm flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+              >
+                <LogOut className="w-4 h-4" />
+                <span>Logout</span>
+              </button>
+            </div>
+          </div>
+        </div>
+        <LegalFooter onOpenLegal={handleOpenLegal} />
+      </div>
+    );
+  }
+
+  // Block everything until Terms of Use and Privacy Policy (version 1.0) are accepted
+  if (!termsAccepted) {
+    return (
+      <div className="min-h-screen bg-[#F8F7F4] flex flex-col">
+        <div className="flex-1 flex flex-col">
+          <TermsAcceptanceView
+            onAccepted={() => {
+              termsCacheRef.current = { userId, accepted: true };
+              setTermsAccepted(true);
+              setTermsChecked(true);
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onLogout={handleLogout}
+            loggingOut={loggingOut}
+          />
+        </div>
+        <LegalFooter onOpenLegal={handleOpenLegal} />
+      </div>
+    );
+  }
+
+  // Show full-screen install prompt after terms acceptance (skipped when already installed / standalone mode)
   if (!isInstalled && !installStepDismissed) {
     return (
-      <InstallAppView
-        isIOS={isIOS}
-        isInstallable={isInstallable}
-        onInstall={install}
-        onContinue={() => setInstallStepDismissed(true)}
-      />
+      <div className="min-h-screen bg-[#F8F7F4] flex flex-col">
+        <div className="flex-1 flex flex-col">
+          <InstallAppView
+            isIOS={isIOS}
+            isInstallable={isInstallable}
+            onInstall={install}
+            onContinue={() => setInstallStepDismissed(true)}
+          />
+        </div>
+        <LegalFooter onOpenLegal={handleOpenLegal} />
+      </div>
     );
   }
 
   // Show loading spinner until the shared village profile check completes (prevents flashing the profile page)
   if (!profileChecked || checkingProfile) {
     return (
-      <div className="min-h-screen bg-[#F8F7F4] flex flex-col items-center justify-center gap-3 text-[#55605B]">
-        <Loader2 className="w-8 h-8 animate-spin text-[#14532D]" />
-        <p className="text-sm font-medium">Loading village profile...</p>
+      <div className="min-h-screen bg-[#F8F7F4] flex flex-col">
+        <div className="flex-1 flex flex-col items-center justify-center gap-3 text-[#55605B]">
+          <Loader2 className="w-8 h-8 animate-spin text-[#14532D]" />
+          <p className="text-sm font-medium">Loading village profile...</p>
+        </div>
+        <LegalFooter onOpenLegal={handleOpenLegal} />
       </div>
     );
   }
@@ -251,35 +436,38 @@ export default function App() {
   // Show error with retry if profile check failed
   if (profileError && !villageProfile) {
     return (
-      <div className="min-h-screen bg-[#F8F7F4] flex flex-col items-center justify-center px-4">
-        <div className="w-full max-w-md bg-white border border-[#E2DFD7] rounded-2xl p-6 space-y-4">
-          <div className="flex items-start gap-3 text-[#991B1B]">
-            <AlertCircle className="w-6 h-6 shrink-0 mt-0.5" />
-            <div>
-              <h1 className="text-lg font-bold text-[#18201D]">Could not load village profile</h1>
-              <p className="text-sm text-[#991B1B] mt-1">{profileError}</p>
+      <div className="min-h-screen bg-[#F8F7F4] flex flex-col">
+        <div className="flex-1 flex flex-col items-center justify-center px-4">
+          <div className="w-full max-w-md bg-white border border-[#E2DFD7] rounded-2xl p-6 space-y-4">
+            <div className="flex items-start gap-3 text-[#991B1B]">
+              <AlertCircle className="w-6 h-6 shrink-0 mt-0.5" />
+              <div>
+                <h1 className="text-lg font-bold text-[#18201D]">Could not load village profile</h1>
+                <p className="text-sm text-[#991B1B] mt-1">{profileError}</p>
+              </div>
+            </div>
+            <div className="flex flex-col sm:flex-row gap-3 pt-2">
+              <button
+                type="button"
+                onClick={() => fetchVillageProfile(true)}
+                className="flex-1 min-h-[48px] px-4 py-2.5 rounded-xl bg-[#14532D] hover:bg-[#166534] text-white font-semibold text-sm flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <RefreshCw className="w-4 h-4" />
+                <span>Try Again</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleLogout}
+                disabled={loggingOut}
+                className="min-h-[48px] px-4 py-2.5 rounded-xl border border-[#D4D0C5] bg-white hover:bg-[#F3F1EC] text-[#18201D] font-semibold text-sm flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+              >
+                <LogOut className="w-4 h-4" />
+                <span>Logout</span>
+              </button>
             </div>
           </div>
-          <div className="flex flex-col sm:flex-row gap-3 pt-2">
-            <button
-              type="button"
-              onClick={() => fetchVillageProfile(true)}
-              className="flex-1 min-h-[48px] px-4 py-2.5 rounded-xl bg-[#14532D] hover:bg-[#166534] text-white font-semibold text-sm flex items-center justify-center gap-2 cursor-pointer"
-            >
-              <RefreshCw className="w-4 h-4" />
-              <span>Try Again</span>
-            </button>
-            <button
-              type="button"
-              onClick={handleLogout}
-              disabled={loggingOut}
-              className="min-h-[48px] px-4 py-2.5 rounded-xl border border-[#D4D0C5] bg-white hover:bg-[#F3F1EC] text-[#18201D] font-semibold text-sm flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
-            >
-              <LogOut className="w-4 h-4" />
-              <span>Logout</span>
-            </button>
-          </div>
         </div>
+        <LegalFooter onOpenLegal={handleOpenLegal} />
       </div>
     );
   }
@@ -287,30 +475,35 @@ export default function App() {
   // Profile gate: block everything else until the shared village profile row exists
   if (!villageProfile) {
     return (
-      <VillageProfileView
-        existingProfile={null}
-        existingExecutives={[]}
-        isGateMode
-        onSaved={(savedProfile, savedExecs) => {
-          profileCacheRef.current = {
-            loaded: true,
-            profile: savedProfile,
-            executives: savedExecs,
-          };
-          setVillageProfile(savedProfile);
-          setVillageExecutives(savedExecs);
-          setProfileChecked(true);
-          setCurrentRoute('dashboard');
-          window.scrollTo({ top: 0, behavior: 'smooth' });
-        }}
-        onLogout={handleLogout}
-        loggingOut={loggingOut}
-      />
+      <div className="min-h-screen bg-[#F8F7F4] flex flex-col">
+        <div className="flex-1 flex flex-col">
+          <VillageProfileView
+            existingProfile={null}
+            existingExecutives={[]}
+            isGateMode
+            onSaved={(savedProfile, savedExecs) => {
+              profileCacheRef.current = {
+                loaded: true,
+                profile: savedProfile,
+                executives: savedExecs,
+              };
+              setVillageProfile(savedProfile);
+              setVillageExecutives(savedExecs);
+              setProfileChecked(true);
+              setCurrentRoute('dashboard');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onLogout={handleLogout}
+            loggingOut={loggingOut}
+          />
+        </div>
+        <LegalFooter onOpenLegal={handleOpenLegal} />
+      </div>
     );
   }
 
   return (
-    <div className="min-h-screen bg-[#F8F7F4] text-[#18201D]">
+    <div className="min-h-screen bg-[#F8F7F4] text-[#18201D] flex flex-col">
       <TopBar
         currentRoute={currentRoute}
         onNavigate={handleNavigate}
@@ -318,54 +511,58 @@ export default function App() {
         loggingOut={loggingOut}
       />
 
-      {currentRoute === 'dashboard' && (
-        <DashboardView
-          totalResidents={totalResidents}
-          loadingCount={loadingCount}
-          countError={countError}
-          onRefreshCount={fetchResidentCount}
-          onNavigate={handleNavigate}
-          userEmail={session.user?.email}
-          villageProfile={villageProfile}
-        />
-      )}
+      <div className="flex-1">
+        {currentRoute === 'dashboard' && (
+          <DashboardView
+            totalResidents={totalResidents}
+            loadingCount={loadingCount}
+            countError={countError}
+            onRefreshCount={fetchResidentCount}
+            onNavigate={handleNavigate}
+            userEmail={session.user?.email}
+            villageProfile={villageProfile}
+          />
+        )}
 
-      {currentRoute === 'register' && (
-        <ResidentFormView
-          villageProfile={villageProfile}
-          onSaved={() => {
-            fetchResidentCount();
-          }}
-          onBack={() => handleNavigate('dashboard')}
-        />
-      )}
+        {currentRoute === 'register' && (
+          <ResidentFormView
+            villageProfile={villageProfile}
+            onSaved={() => {
+              fetchResidentCount();
+            }}
+            onBack={() => handleNavigate('dashboard')}
+          />
+        )}
 
-      {currentRoute === 'search' && (
-        <SearchResidentsView
-          villageProfile={villageProfile}
-          villageExecutives={villageExecutives}
-          onBack={() => handleNavigate('dashboard')}
-          onDataChanged={fetchResidentCount}
-        />
-      )}
+        {currentRoute === 'search' && (
+          <SearchResidentsView
+            villageProfile={villageProfile}
+            villageExecutives={villageExecutives}
+            onBack={() => handleNavigate('dashboard')}
+            onDataChanged={fetchResidentCount}
+          />
+        )}
 
-      {currentRoute === 'profile' && (
-        <VillageProfileView
-          existingProfile={villageProfile}
-          existingExecutives={villageExecutives}
-          isGateMode={false}
-          onSaved={(savedProfile, savedExecs) => {
-            profileCacheRef.current = {
-              loaded: true,
-              profile: savedProfile,
-              executives: savedExecs,
-            };
-            setVillageProfile(savedProfile);
-            setVillageExecutives(savedExecs);
-          }}
-          onBack={() => handleNavigate('dashboard')}
-        />
-      )}
+        {currentRoute === 'profile' && (
+          <VillageProfileView
+            existingProfile={villageProfile}
+            existingExecutives={villageExecutives}
+            isGateMode={false}
+            onSaved={(savedProfile, savedExecs) => {
+              profileCacheRef.current = {
+                loaded: true,
+                profile: savedProfile,
+                executives: savedExecs,
+              };
+              setVillageProfile(savedProfile);
+              setVillageExecutives(savedExecs);
+            }}
+            onBack={() => handleNavigate('dashboard')}
+          />
+        )}
+      </div>
+
+      <LegalFooter onOpenLegal={handleOpenLegal} />
     </div>
   );
 }
