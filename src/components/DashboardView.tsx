@@ -97,7 +97,7 @@ export function DashboardView({
               Register Resident
             </h2>
             <p className="text-sm text-white/85 mt-1.5">
-              Add a new resident with photo, thumbprint, and household details.
+              Add a new resident with photo, National ID, and household details.
             </p>
           </div>
         </button>

@@ -10,6 +10,7 @@ import {
   Printer,
   Search,
   X,
+  ZoomIn,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import type { Resident, VillageExecutive, VillageProfile } from '../types/register';
@@ -63,6 +64,21 @@ export function SearchResidentsView({
   const [isEditing, setIsEditing] = useState(false);
   const [showPaperPreview, setShowPaperPreview] = useState(false);
   const [justSavedEdit, setJustSavedEdit] = useState(false);
+  const [includeIdPhotosInPrint, setIncludeIdPhotosInPrint] = useState(false);
+  const [enlargedImage, setEnlargedImage] = useState<{ fileId: string; title: string } | null>(
+    null
+  );
+
+  useEffect(() => {
+    if (!enlargedImage) return;
+    function handleKeyDown(e: KeyboardEvent) {
+      if (e.key === 'Escape') {
+        setEnlargedImage(null);
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [enlargedImage]);
 
   async function runSearch(searchTerm: string) {
     setLoading(true);
@@ -149,6 +165,8 @@ export function SearchResidentsView({
                   setSelectedResident(null);
                   setShowPaperPreview(false);
                   setJustSavedEdit(false);
+                  setIncludeIdPhotosInPrint(false);
+                  setEnlargedImage(null);
                 }}
                 className="inline-flex items-center gap-2 text-sm font-semibold text-[#14532D] hover:underline mb-2 cursor-pointer"
               >
@@ -202,6 +220,20 @@ export function SearchResidentsView({
             </div>
           </div>
 
+          <div className="flex items-center justify-end">
+            <label className="inline-flex items-center gap-3 min-h-[44px] px-4 py-2 rounded-xl border border-[#E2DFD7] bg-white hover:bg-[#F8F7F4] cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={includeIdPhotosInPrint}
+                onChange={(e) => setIncludeIdPhotosInPrint(e.target.checked)}
+                className="w-5 h-5 rounded accent-[#14532D] cursor-pointer"
+              />
+              <span className="text-sm font-semibold text-[#18201D]">
+                Include ID photos in print
+              </span>
+            </label>
+          </div>
+
           {justSavedEdit && (
             <div
               role="status"
@@ -219,17 +251,18 @@ export function SearchResidentsView({
                   resident={selectedResident}
                   villageProfile={villageProfile}
                   villageExecutives={villageExecutives}
+                  includeIdPhotos={includeIdPhotosInPrint}
                 />
               </div>
             </div>
           ) : (
             <div className="space-y-6">
-              {/* Photo & Thumbprint */}
+              {/* Photo & National ID */}
               <section className="bg-white border border-[#E2DFD7] rounded-2xl p-5 sm:p-6">
                 <h2 className="text-base font-bold text-[#18201D] pb-3 mb-4 border-b border-[#EFECE4]">
-                  Photo &amp; Thumbprint
+                  Photo &amp; National ID
                 </h2>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
                   <div>
                     <p className="text-xs font-semibold text-[#55605B] mb-2">Resident Photo</p>
                     <TelegramImage
@@ -240,13 +273,84 @@ export function SearchResidentsView({
                     />
                   </div>
                   <div>
-                    <p className="text-xs font-semibold text-[#55605B] mb-2">Thumbprint</p>
-                    <TelegramImage
-                      fileId={selectedResident.thumb_file_id}
-                      alt={`${selectedResident.name} thumbprint`}
-                      emptyLabel="No thumbprint saved"
-                      className="w-full h-56 rounded-xl"
-                    />
+                    <div className="flex items-center justify-between gap-2 mb-2">
+                      <p className="text-xs font-semibold text-[#55605B]">National ID (Front)</p>
+                      {selectedResident.nid_front_file_id && (
+                        <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#14532D]">
+                          <ZoomIn className="w-3.5 h-3.5" />
+                          <span>Tap to enlarge</span>
+                        </span>
+                      )}
+                    </div>
+                    {selectedResident.nid_front_file_id ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setEnlargedImage({
+                            fileId: selectedResident.nid_front_file_id!,
+                            title: `${selectedResident.name} — National ID (Front)`,
+                          })
+                        }
+                        aria-label="Enlarge National ID Front image"
+                        className="w-full rounded-xl focus:outline-none focus:ring-2 focus:ring-[#14532D] cursor-zoom-in block"
+                      >
+                        <TelegramImage
+                          fileId={selectedResident.nid_front_file_id}
+                          alt={`${selectedResident.name} National ID front`}
+                          emptyLabel="No front ID saved"
+                          fit="contain"
+                          className="w-full h-56 rounded-xl"
+                        />
+                      </button>
+                    ) : (
+                      <TelegramImage
+                        fileId={null}
+                        alt={`${selectedResident.name} National ID front`}
+                        emptyLabel="No front ID saved"
+                        fit="contain"
+                        className="w-full h-56 rounded-xl"
+                      />
+                    )}
+                  </div>
+                  <div>
+                    <div className="flex items-center justify-between gap-2 mb-2">
+                      <p className="text-xs font-semibold text-[#55605B]">National ID (Back)</p>
+                      {selectedResident.nid_back_file_id && (
+                        <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#14532D]">
+                          <ZoomIn className="w-3.5 h-3.5" />
+                          <span>Tap to enlarge</span>
+                        </span>
+                      )}
+                    </div>
+                    {selectedResident.nid_back_file_id ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setEnlargedImage({
+                            fileId: selectedResident.nid_back_file_id!,
+                            title: `${selectedResident.name} — National ID (Back)`,
+                          })
+                        }
+                        aria-label="Enlarge National ID Back image"
+                        className="w-full rounded-xl focus:outline-none focus:ring-2 focus:ring-[#14532D] cursor-zoom-in block"
+                      >
+                        <TelegramImage
+                          fileId={selectedResident.nid_back_file_id}
+                          alt={`${selectedResident.name} National ID back`}
+                          emptyLabel="No back ID saved"
+                          fit="contain"
+                          className="w-full h-56 rounded-xl"
+                        />
+                      </button>
+                    ) : (
+                      <TelegramImage
+                        fileId={null}
+                        alt={`${selectedResident.name} National ID back`}
+                        emptyLabel="No back ID saved"
+                        fit="contain"
+                        className="w-full h-56 rounded-xl"
+                      />
+                    )}
                   </div>
                 </div>
               </section>
@@ -341,12 +445,52 @@ export function SearchResidentsView({
           )}
         </main>
 
+        {/* Enlarged ID Image Modal */}
+        {enlargedImage && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={enlargedImage.title}
+            onClick={() => setEnlargedImage(null)}
+            className="no-print fixed inset-0 z-50 bg-black/85 flex flex-col items-center justify-center p-4"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-4xl flex flex-col gap-3"
+            >
+              <div className="flex items-center justify-between gap-4 text-white">
+                <p className="text-sm sm:text-base font-semibold truncate">
+                  {enlargedImage.title}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setEnlargedImage(null)}
+                  aria-label="Close enlarged image"
+                  className="min-h-[44px] min-w-[44px] rounded-xl bg-white/15 hover:bg-white/25 text-white flex items-center justify-center shrink-0 cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+              <div className="w-full rounded-xl overflow-hidden bg-black">
+                <TelegramImage
+                  fileId={enlargedImage.fileId}
+                  alt={enlargedImage.title}
+                  emptyLabel="Image unavailable"
+                  fit="contain"
+                  className="w-full h-[75vh] sm:h-[80vh] rounded-xl bg-black border-0"
+                />
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* Official Paper Register Sheet for Print */}
         <div className="hidden print:block">
           <PaperRegisterPrint
             resident={selectedResident}
             villageProfile={villageProfile}
             villageExecutives={villageExecutives}
+            includeIdPhotos={includeIdPhotosInPrint}
           />
         </div>
       </>
@@ -442,6 +586,8 @@ export function SearchResidentsView({
                   setSelectedResident(resident);
                   setShowPaperPreview(false);
                   setJustSavedEdit(false);
+                  setIncludeIdPhotosInPrint(false);
+                  setEnlargedImage(null);
                 }}
                 className="w-full min-h-[72px] px-5 py-4 text-left hover:bg-[#F8F7F4] active:bg-[#EFECE4] flex items-center justify-between gap-4 transition-colors cursor-pointer"
               >

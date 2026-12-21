@@ -8,6 +8,7 @@ interface TelegramImageProps {
   alt: string;
   emptyLabel: string;
   className?: string;
+  fit?: 'cover' | 'contain';
 }
 
 export function TelegramImage({
@@ -16,6 +17,7 @@ export function TelegramImage({
   alt,
   emptyLabel,
   className = '',
+  fit = 'cover',
 }: TelegramImageProps) {
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -102,12 +104,14 @@ export function TelegramImage({
     return null;
   }
 
+  const fitClass = fit === 'contain' ? 'object-contain' : 'object-cover';
+
   return (
     <img
       src={activeSrc}
       alt={alt}
       referrerPolicy="no-referrer"
-      className={`object-cover bg-[#F3F1EC] border border-[#E2DFD7] ${className}`}
+      className={`${fitClass} bg-[#F3F1EC] border border-[#E2DFD7] ${className}`}
     />
   );
 }

@@ -10,6 +10,7 @@ interface PaperRegisterPrintProps {
   resident: Resident;
   villageProfile: VillageProfile;
   villageExecutives: VillageExecutive[];
+  includeIdPhotos?: boolean;
 }
 
 function PrintField({
@@ -40,6 +41,7 @@ export function PaperRegisterPrint({
   resident,
   villageProfile,
   villageExecutives,
+  includeIdPhotos = false,
 }: PaperRegisterPrintProps) {
   const status = resident.residential_status || '';
 
@@ -121,9 +123,9 @@ export function PaperRegisterPrint({
         </div>
       </div>
 
-      {/* Top Row: Personal Particulars + Photo & Thumbprint */}
+      {/* Top Row: Personal Particulars + Resident Photo */}
       <div className="grid grid-cols-12 gap-2 mb-3">
-        <div className="col-span-8">
+        <div className="col-span-9">
           <div className="bg-black text-white text-[9.5px] font-bold uppercase tracking-wider px-2 py-1">
             A. Personal Particulars
           </div>
@@ -139,33 +141,17 @@ export function PaperRegisterPrint({
           </div>
         </div>
 
-        <div className="col-span-4 grid grid-cols-2 gap-2">
-          <div className="border border-black flex flex-col">
-            <div className="bg-black text-white text-[8.5px] font-bold uppercase text-center py-0.5">
-              Photo
-            </div>
-            <div className="flex-1 p-1 flex items-center justify-center min-h-[118px]">
-              <TelegramImage
-                fileId={resident.photo_file_id}
-                alt="Resident photo"
-                emptyLabel="No Photo"
-                className="w-full h-[110px] border-0"
-              />
-            </div>
+        <div className="col-span-3 border border-black flex flex-col">
+          <div className="bg-black text-white text-[8.5px] font-bold uppercase text-center py-0.5">
+            Photo
           </div>
-
-          <div className="border border-black flex flex-col">
-            <div className="bg-black text-white text-[8.5px] font-bold uppercase text-center py-0.5">
-              Thumbprint
-            </div>
-            <div className="flex-1 p-1 flex items-center justify-center min-h-[118px]">
-              <TelegramImage
-                fileId={resident.thumb_file_id}
-                alt="Resident thumbprint"
-                emptyLabel="No Thumbprint"
-                className="w-full h-[110px] border-0"
-              />
-            </div>
+          <div className="flex-1 p-1 flex items-center justify-center min-h-[118px]">
+            <TelegramImage
+              fileId={resident.photo_file_id}
+              alt="Resident photo"
+              emptyLabel="No Photo"
+              className="w-full h-[112px] border-0"
+            />
           </div>
         </div>
       </div>
@@ -261,6 +247,41 @@ export function PaperRegisterPrint({
           <PrintField label="Sub-County / District" value={[resident.guardian_sub_county, resident.guardian_district].filter(Boolean).join(', ')} className="col-span-1 border-l-0" />
         </div>
       </div>
+
+      {/* Optional National ID Photos */}
+      {includeIdPhotos && (
+        <div className="mb-3">
+          <div className="bg-black text-white text-[9.5px] font-bold uppercase tracking-wider px-2 py-1">
+            H. National ID Photos
+          </div>
+          <div className="grid grid-cols-2 border-l border-r border-b border-black">
+            <div className="p-2 border-r border-black flex flex-col items-center">
+              <div className="text-[8px] font-bold uppercase tracking-wider text-black/75 mb-1">
+                National ID (Front)
+              </div>
+              <TelegramImage
+                fileId={resident.nid_front_file_id}
+                alt="National ID front"
+                emptyLabel="No Front ID"
+                fit="contain"
+                className="w-full h-[130px] border-0"
+              />
+            </div>
+            <div className="p-2 flex flex-col items-center">
+              <div className="text-[8px] font-bold uppercase tracking-wider text-black/75 mb-1">
+                National ID (Back)
+              </div>
+              <TelegramImage
+                fileId={resident.nid_back_file_id}
+                alt="National ID back"
+                emptyLabel="No Back ID"
+                fit="contain"
+                className="w-full h-[130px] border-0"
+              />
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Official Sign-Off */}
       <div className="grid grid-cols-3 gap-4 pt-3 border-t border-black text-[9.5px]">

@@ -48,8 +48,9 @@ export interface Resident {
   // Registration & Files
   registration_date: string | null;
   vlg_card_no: string | null;
-  thumb_file_id: string | null;
   photo_file_id: string | null;
+  nid_front_file_id: string | null;
+  nid_back_file_id: string | null;
 }
 
 export interface ResidentFormValues {
@@ -90,8 +91,9 @@ export interface ResidentFormValues {
   guardian_district: string;
   registration_date: string;
   vlg_card_no: string;
-  thumb_file_id: string;
   photo_file_id: string;
+  nid_front_file_id: string;
+  nid_back_file_id: string;
 }
 
 export type AreaType = 'Sub County' | 'Town Council' | 'Division';
@@ -198,8 +200,9 @@ export function createEmptyResidentForm(): ResidentFormValues {
     guardian_district: '',
     registration_date: getTodayDateInput(),
     vlg_card_no: '',
-    thumb_file_id: '',
     photo_file_id: '',
+    nid_front_file_id: '',
+    nid_back_file_id: '',
   };
 }
 
@@ -253,8 +256,9 @@ export function residentToFormValues(resident: Resident): ResidentFormValues {
     guardian_district: stringOrEmpty(resident.guardian_district),
     registration_date: stringOrEmpty(resident.registration_date) || getTodayDateInput(),
     vlg_card_no: stringOrEmpty(resident.vlg_card_no),
-    thumb_file_id: stringOrEmpty(resident.thumb_file_id),
     photo_file_id: stringOrEmpty(resident.photo_file_id),
+    nid_front_file_id: stringOrEmpty(resident.nid_front_file_id),
+    nid_back_file_id: stringOrEmpty(resident.nid_back_file_id),
   };
 }
 
@@ -309,7 +313,8 @@ export function formValuesToPayload(values: ResidentFormValues): Omit<Resident, 
     guardian_district: toNullableText(values.guardian_district),
     registration_date: toNullableText(values.registration_date),
     vlg_card_no: toNullableText(values.vlg_card_no),
-    thumb_file_id: toNullableText(values.thumb_file_id),
     photo_file_id: toNullableText(values.photo_file_id),
+    nid_front_file_id: toNullableText(values.nid_front_file_id),
+    nid_back_file_id: toNullableText(values.nid_back_file_id),
   };
 }

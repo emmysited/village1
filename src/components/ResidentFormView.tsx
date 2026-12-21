@@ -5,7 +5,7 @@ import {
   Camera,
   Check,
   CheckCircle2,
-  Fingerprint,
+  CreditCard,
   Loader2,
   RotateCcw,
   Save,
@@ -72,21 +72,25 @@ export function ResidentFormView({
   );
 
   const [photoPreviewUrl, setPhotoPreviewUrl] = useState<string | null>(null);
-  const [thumbPreviewUrl, setThumbPreviewUrl] = useState<string | null>(null);
+  const [nidFrontPreviewUrl, setNidFrontPreviewUrl] = useState<string | null>(null);
+  const [nidBackPreviewUrl, setNidBackPreviewUrl] = useState<string | null>(null);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
-  const [uploadingThumb, setUploadingThumb] = useState(false);
+  const [uploadingNidFront, setUploadingNidFront] = useState(false);
+  const [uploadingNidBack, setUploadingNidBack] = useState(false);
   const [residentConsented, setResidentConsented] = useState(false);
   const [saving, setSaving] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const photoInputRef = useRef<HTMLInputElement | null>(null);
-  const thumbInputRef = useRef<HTMLInputElement | null>(null);
+  const nidFrontInputRef = useRef<HTMLInputElement | null>(null);
+  const nidBackInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     setValues(buildInitialValues(initialResident, villageProfile));
     setPhotoPreviewUrl(null);
-    setThumbPreviewUrl(null);
+    setNidFrontPreviewUrl(null);
+    setNidBackPreviewUrl(null);
     setResidentConsented(false);
     setSavedNotice(false);
     setErrorMessage(null);
@@ -100,9 +104,15 @@ export function ResidentFormView({
 
   useEffect(() => {
     return () => {
-      if (thumbPreviewUrl) URL.revokeObjectURL(thumbPreviewUrl);
+      if (nidFrontPreviewUrl) URL.revokeObjectURL(nidFrontPreviewUrl);
     };
-  }, [thumbPreviewUrl]);
+  }, [nidFrontPreviewUrl]);
+
+  useEffect(() => {
+    return () => {
+      if (nidBackPreviewUrl) URL.revokeObjectURL(nidBackPreviewUrl);
+    };
+  }, [nidBackPreviewUrl]);
 
   function updateField<K extends keyof ResidentFormValues>(field: K, value: ResidentFormValues[K]) {
     setValues((prev) => ({ ...prev, [field]: value }));
@@ -142,7 +152,7 @@ export function ResidentFormView({
 
   async function handleFileUpload(
     event: ChangeEvent<HTMLInputElement>,
-    kind: 'photo' | 'thumb'
+    kind: 'photo' | 'nid_front' | 'nid_back'
   ) {
     const file = event.target.files?.[0];
     event.target.value = '';
@@ -156,36 +166,50 @@ export function ResidentFormView({
       if (photoPreviewUrl) URL.revokeObjectURL(photoPreviewUrl);
       setPhotoPreviewUrl(preview);
       setUploadingPhoto(true);
+    } else if (kind === 'nid_front') {
+      if (nidFrontPreviewUrl) URL.revokeObjectURL(nidFrontPreviewUrl);
+      setNidFrontPreviewUrl(preview);
+      setUploadingNidFront(true);
     } else {
-      if (thumbPreviewUrl) URL.revokeObjectURL(thumbPreviewUrl);
-      setThumbPreviewUrl(preview);
-      setUploadingThumb(true);
+      if (nidBackPreviewUrl) URL.revokeObjectURL(nidBackPreviewUrl);
+      setNidBackPreviewUrl(preview);
+      setUploadingNidBack(true);
     }
 
     try {
       const fileId = await uploadTelegramFile(file);
       if (kind === 'photo') {
         updateField('photo_file_id', fileId);
+      } else if (kind === 'nid_front') {
+        updateField('nid_front_file_id', fileId);
       } else {
-        updateField('thumb_file_id', fileId);
+        updateField('nid_back_file_id', fileId);
       }
     } catch (err) {
+      URL.revokeObjectURL(preview);
       if (kind === 'photo') {
-        URL.revokeObjectURL(preview);
         setPhotoPreviewUrl(null);
+      } else if (kind === 'nid_front') {
+        setNidFrontPreviewUrl(null);
       } else {
-        URL.revokeObjectURL(preview);
-        setThumbPreviewUrl(null);
+        setNidBackPreviewUrl(null);
       }
-      const label = kind === 'photo' ? 'Photo upload failed' : 'Thumbprint upload failed';
+      const label =
+        kind === 'photo'
+          ? 'Photo upload failed'
+          : kind === 'nid_front'
+          ? 'National ID (Front) upload failed'
+          : 'National ID (Back) upload failed';
       setErrorMessage(
         `${label}: ${err instanceof Error ? err.message : 'Please check your connection and try again.'}`
       );
     } finally {
       if (kind === 'photo') {
         setUploadingPhoto(false);
+      } else if (kind === 'nid_front') {
+        setUploadingNidFront(false);
       } else {
-        setUploadingThumb(false);
+        setUploadingNidBack(false);
       }
     }
   }
@@ -193,9 +217,11 @@ export function ResidentFormView({
   function handleResetNew() {
     setValues(buildInitialValues(null, villageProfile));
     if (photoPreviewUrl) URL.revokeObjectURL(photoPreviewUrl);
-    if (thumbPreviewUrl) URL.revokeObjectURL(thumbPreviewUrl);
+    if (nidFrontPreviewUrl) URL.revokeObjectURL(nidFrontPreviewUrl);
+    if (nidBackPreviewUrl) URL.revokeObjectURL(nidBackPreviewUrl);
     setPhotoPreviewUrl(null);
-    setThumbPreviewUrl(null);
+    setNidFrontPreviewUrl(null);
+    setNidBackPreviewUrl(null);
     setResidentConsented(false);
     setSavedNotice(false);
     setErrorMessage(null);
@@ -212,9 +238,24 @@ export function ResidentFormView({
       return;
     }
 
-    if (uploadingPhoto || uploadingThumb) {
-      setErrorMessage('Please wait for the photo or thumbprint upload to finish.');
+    if (uploadingPhoto || uploadingNidFront || uploadingNidBack) {
+      setErrorMessage('Please wait for all photo and National ID uploads to finish.');
       return;
+    }
+
+    if (!isEditing) {
+      if (!values.nid_front_file_id && !values.nid_back_file_id) {
+        setErrorMessage('Please upload both National ID (Front) and National ID (Back) photos before saving.');
+        return;
+      }
+      if (!values.nid_front_file_id) {
+        setErrorMessage('Please upload the National ID (Front) photo before saving.');
+        return;
+      }
+      if (!values.nid_back_file_id) {
+        setErrorMessage('Please upload the National ID (Back) photo before saving.');
+        return;
+      }
     }
 
     if (!isEditing && !residentConsented) {
@@ -358,13 +399,13 @@ export function ResidentFormView({
           </div>
         </section>
 
-        {/* Photo & Thumbprint Uploads */}
+        {/* Photo & National ID Uploads */}
         <section className="bg-white border border-[#E2DFD7] rounded-2xl p-5 sm:p-6">
           <h2 className="text-lg font-bold text-[#18201D] pb-3 mb-5 border-b border-[#EFECE4]">
-            02. Photo &amp; Thumbprint
+            02. Photo &amp; National ID
           </h2>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
-            {/* Photo Upload */}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+            {/* Resident Photo Upload */}
             <div className="flex flex-col gap-3">
               <span className="text-sm font-semibold text-[#18201D]">Resident Photo</span>
               <TelegramImage
@@ -372,7 +413,7 @@ export function ResidentFormView({
                 localPreviewUrl={photoPreviewUrl}
                 alt="Resident photo"
                 emptyLabel="No photo uploaded"
-                className="w-full h-52 rounded-xl"
+                className="w-full h-48 rounded-xl"
               />
               <input
                 ref={photoInputRef}
@@ -391,12 +432,12 @@ export function ResidentFormView({
                   {uploadingPhoto ? (
                     <>
                       <Loader2 className="w-4 h-4 animate-spin" />
-                      <span>Uploading Photo...</span>
+                      <span>Uploading...</span>
                     </>
                   ) : (
                     <>
                       <Camera className="w-4 h-4" />
-                      <span>{values.photo_file_id ? 'Change Photo' : 'Upload Photo'}</span>
+                      <span>{values.photo_file_id ? 'Replace Photo' : 'Upload Photo'}</span>
                     </>
                   )}
                 </button>
@@ -417,52 +458,113 @@ export function ResidentFormView({
               </div>
             </div>
 
-            {/* Thumbprint Upload */}
+            {/* National ID (Front) Upload */}
             <div className="flex flex-col gap-3">
-              <span className="text-sm font-semibold text-[#18201D]">Thumbprint</span>
+              <span className="text-sm font-semibold text-[#18201D]">
+                National ID (Front){!isEditing ? ' *' : ''}
+              </span>
               <TelegramImage
-                fileId={values.thumb_file_id}
-                localPreviewUrl={thumbPreviewUrl}
-                alt="Resident thumbprint"
-                emptyLabel="No thumbprint uploaded"
-                className="w-full h-52 rounded-xl"
+                fileId={values.nid_front_file_id}
+                localPreviewUrl={nidFrontPreviewUrl}
+                alt="National ID front"
+                emptyLabel="No front ID photo uploaded"
+                fit="contain"
+                className="w-full h-48 rounded-xl"
               />
               <input
-                ref={thumbInputRef}
+                ref={nidFrontInputRef}
                 type="file"
                 accept="image/*"
-                onChange={(e) => handleFileUpload(e, 'thumb')}
+                onChange={(e) => handleFileUpload(e, 'nid_front')}
                 className="sr-only"
               />
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  disabled={uploadingThumb}
-                  onClick={() => thumbInputRef.current?.click()}
+                  disabled={uploadingNidFront}
+                  onClick={() => nidFrontInputRef.current?.click()}
                   className="flex-1 min-h-[48px] px-4 py-2.5 rounded-xl border border-[#D4D0C5] bg-[#F8F7F4] hover:bg-[#EFECE4] text-[#18201D] font-semibold text-sm flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
                 >
-                  {uploadingThumb ? (
+                  {uploadingNidFront ? (
                     <>
                       <Loader2 className="w-4 h-4 animate-spin" />
-                      <span>Uploading Thumbprint...</span>
+                      <span>Uploading...</span>
                     </>
                   ) : (
                     <>
-                      <Fingerprint className="w-4 h-4" />
+                      <CreditCard className="w-4 h-4" />
                       <span>
-                        {values.thumb_file_id ? 'Change Thumbprint' : 'Upload Thumbprint'}
+                        {values.nid_front_file_id ? 'Replace Front ID' : 'Upload Front ID'}
                       </span>
                     </>
                   )}
                 </button>
-                {(values.thumb_file_id || thumbPreviewUrl) && !uploadingThumb && (
+                {(values.nid_front_file_id || nidFrontPreviewUrl) && !uploadingNidFront && (
                   <button
                     type="button"
-                    aria-label="Remove thumbprint"
+                    aria-label="Remove National ID front"
                     onClick={() => {
-                      if (thumbPreviewUrl) URL.revokeObjectURL(thumbPreviewUrl);
-                      setThumbPreviewUrl(null);
-                      updateField('thumb_file_id', '');
+                      if (nidFrontPreviewUrl) URL.revokeObjectURL(nidFrontPreviewUrl);
+                      setNidFrontPreviewUrl(null);
+                      updateField('nid_front_file_id', '');
+                    }}
+                    className="min-h-[48px] min-w-[48px] flex items-center justify-center rounded-xl border border-[#FECACA] bg-[#FEF2F2] text-[#991B1B] hover:bg-[#FEE2E2] cursor-pointer"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* National ID (Back) Upload */}
+            <div className="flex flex-col gap-3">
+              <span className="text-sm font-semibold text-[#18201D]">
+                National ID (Back){!isEditing ? ' *' : ''}
+              </span>
+              <TelegramImage
+                fileId={values.nid_back_file_id}
+                localPreviewUrl={nidBackPreviewUrl}
+                alt="National ID back"
+                emptyLabel="No back ID photo uploaded"
+                fit="contain"
+                className="w-full h-48 rounded-xl"
+              />
+              <input
+                ref={nidBackInputRef}
+                type="file"
+                accept="image/*"
+                onChange={(e) => handleFileUpload(e, 'nid_back')}
+                className="sr-only"
+              />
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={uploadingNidBack}
+                  onClick={() => nidBackInputRef.current?.click()}
+                  className="flex-1 min-h-[48px] px-4 py-2.5 rounded-xl border border-[#D4D0C5] bg-[#F8F7F4] hover:bg-[#EFECE4] text-[#18201D] font-semibold text-sm flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+                >
+                  {uploadingNidBack ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>Uploading...</span>
+                    </>
+                  ) : (
+                    <>
+                      <CreditCard className="w-4 h-4" />
+                      <span>
+                        {values.nid_back_file_id ? 'Replace Back ID' : 'Upload Back ID'}
+                      </span>
+                    </>
+                  )}
+                </button>
+                {(values.nid_back_file_id || nidBackPreviewUrl) && !uploadingNidBack && (
+                  <button
+                    type="button"
+                    aria-label="Remove National ID back"
+                    onClick={() => {
+                      if (nidBackPreviewUrl) URL.revokeObjectURL(nidBackPreviewUrl);
+                      setNidBackPreviewUrl(null);
+                      updateField('nid_back_file_id', '');
                     }}
                     className="min-h-[48px] min-w-[48px] flex items-center justify-center rounded-xl border border-[#FECACA] bg-[#FEF2F2] text-[#991B1B] hover:bg-[#FEE2E2] cursor-pointer"
                   >
@@ -1029,7 +1131,7 @@ export function ResidentFormView({
               10. Resident Consent Notice
             </h2>
             <p className="text-sm text-[#2D3833] leading-relaxed">
-              The information collected on this form (including photo and thumbprint) is kept in
+              The information collected on this form (including photo and National ID) is kept in
               the official Local Council I village register for community administration, security
               and service delivery. Only authorized LC officers can access it. It will not be sold
               or used for advertising, and records for anyone under 18 require a parent or
@@ -1094,7 +1196,8 @@ export function ResidentFormView({
             disabled={
               saving ||
               uploadingPhoto ||
-              uploadingThumb ||
+              uploadingNidFront ||
+              uploadingNidBack ||
               (!isEditing && !residentConsented)
             }
             className="flex-1 min-h-[56px] px-6 py-4 rounded-xl bg-[#14532D] hover:bg-[#166534] active:scale-[0.99] disabled:opacity-60 disabled:cursor-not-allowed text-white font-bold text-lg flex items-center justify-center gap-2.5 transition-all cursor-pointer shadow-sm"
