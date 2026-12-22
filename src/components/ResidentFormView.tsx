@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
   AlertCircle,
+  AlertTriangle,
   ArrowLeft,
   Camera,
   Check,
@@ -11,6 +12,12 @@ import {
   Save,
   Trash2,
 } from 'lucide-react';
+import {
+  calculateAgeFromDob,
+  parseIdBackText,
+  parseIdFrontText,
+  readIdImageText,
+} from '../lib/nidOcr';
 import { supabase, uploadTelegramFile } from '../lib/supabase';
 import { getSaveErrorMessage, SUBSCRIPTION_EXPIRED_SAVE_ERROR } from '../lib/subscription';
 import {
@@ -87,6 +94,28 @@ export function ResidentFormView({
   const [savedNotice, setSavedNotice] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
+  // Client-side OCR state (never uploaded for reading)
+  const [readingSide, setReadingSide] = useState<'front' | 'back' | null>(null);
+  const [ocrProgress, setOcrProgress] = useState(0);
+  const [ocrNotice, setOcrNotice] = useState<string | null>(null);
+  const [idExpiredWarning, setIdExpiredWarning] = useState(false);
+  const [autoFilledFields, setAutoFilledFields] = useState<Set<keyof ResidentFormValues>>(
+    () => new Set()
+  );
+  const [idDetailsChecked, setIdDetailsChecked] = useState(false);
+  const userEditedFieldsRef = useRef<Set<keyof ResidentFormValues>>(new Set());
+  const valuesRef = useRef<ResidentFormValues>(values);
+  const autoFilledFieldsRef = useRef<Set<keyof ResidentFormValues>>(autoFilledFields);
+  const ocrRunIdRef = useRef(0);
+
+  useEffect(() => {
+    valuesRef.current = values;
+  }, [values]);
+
+  useEffect(() => {
+    autoFilledFieldsRef.current = autoFilledFields;
+  }, [autoFilledFields]);
+
   const photoInputRef = useRef<HTMLInputElement | null>(null);
   const nidFrontInputRef = useRef<HTMLInputElement | null>(null);
   const nidBackInputRef = useRef<HTMLInputElement | null>(null);
@@ -99,6 +128,14 @@ export function ResidentFormView({
     setResidentConsented(false);
     setSavedNotice(false);
     setErrorMessage(null);
+    setReadingSide(null);
+    setOcrProgress(0);
+    setOcrNotice(null);
+    setIdExpiredWarning(false);
+    setAutoFilledFields(new Set());
+    setIdDetailsChecked(false);
+    userEditedFieldsRef.current = new Set();
+    ocrRunIdRef.current++;
   }, [initialResident, villageProfile]);
 
   useEffect(() => {
@@ -119,27 +156,37 @@ export function ResidentFormView({
     };
   }, [nidBackPreviewUrl]);
 
-  function updateField<K extends keyof ResidentFormValues>(field: K, value: ResidentFormValues[K]) {
+  function clearAutoFillHighlight(field: keyof ResidentFormValues) {
+    userEditedFieldsRef.current.add(field);
+    setAutoFilledFields((prev) => {
+      if (!prev.has(field)) return prev;
+      const next = new Set(prev);
+      next.delete(field);
+      return next;
+    });
+  }
+
+  function updateField<K extends keyof ResidentFormValues>(
+    field: K,
+    value: ResidentFormValues[K],
+    options?: { fromUser?: boolean }
+  ) {
+    const fromUser = options?.fromUser ?? true;
     setValues((prev) => ({ ...prev, [field]: value }));
+    if (fromUser) {
+      clearAutoFillHighlight(field);
+    }
     if (savedNotice) setSavedNotice(false);
   }
 
   function handleDobChange(dob: string) {
+    clearAutoFillHighlight('date_of_birth');
     setValues((prev) => {
       const next = { ...prev, date_of_birth: dob };
       if (dob) {
-        const parts = dob.split('-').map(Number);
-        if (parts.length === 3 && parts.every((n) => !Number.isNaN(n))) {
-          const [year, month, day] = parts;
-          const today = new Date();
-          let age = today.getFullYear() - year;
-          const m = today.getMonth() + 1 - month;
-          if (m < 0 || (m === 0 && today.getDate() < day)) {
-            age--;
-          }
-          if (age >= 0 && age <= 130) {
-            next.age = String(age);
-          }
+        const computedAge = calculateAgeFromDob(dob);
+        if (computedAge) {
+          next.age = computedAge;
         }
       }
       return next;
@@ -153,6 +200,126 @@ export function ResidentFormView({
       residential_status: prev.residential_status === option ? '' : option,
     }));
     if (savedNotice) setSavedNotice(false);
+  }
+
+  async function runIdOcr(file: File, side: 'front' | 'back') {
+    const runId = ++ocrRunIdRef.current;
+    setReadingSide(side);
+    setOcrProgress(0);
+    setOcrNotice(null);
+
+    try {
+      const rawText = await readIdImageText(file, (percent) => {
+        if (ocrRunIdRef.current === runId) {
+          setOcrProgress(percent);
+        }
+      });
+
+      if (ocrRunIdRef.current !== runId) return;
+
+      if (side === 'front') {
+        const parsed = parseIdFrontText(rawText);
+
+        if (parsed.is_expired) {
+          setIdExpiredWarning(true);
+        } else if (parsed.expiry_date) {
+          setIdExpiredWarning(false);
+        }
+
+        const extractedEntries: Array<[keyof ResidentFormValues, string]> = [];
+        if (parsed.nin) extractedEntries.push(['nin', parsed.nin]);
+        if (parsed.sex) extractedEntries.push(['sex', parsed.sex]);
+        if (parsed.date_of_birth) extractedEntries.push(['date_of_birth', parsed.date_of_birth]);
+        if (parsed.age) extractedEntries.push(['age', parsed.age]);
+        if (parsed.name) extractedEntries.push(['name', parsed.name]);
+        if (parsed.nationality) extractedEntries.push(['nationality', parsed.nationality]);
+
+        if (parsed.foundCount === 0 && !parsed.expiry_date) {
+          setOcrNotice('Could not read the ID. Please type the details.');
+          return;
+        }
+
+        const currentValues = valuesRef.current;
+        const currentAutoFilled = autoFilledFieldsRef.current;
+        const updates: Partial<ResidentFormValues> = {};
+        const newlyFilled: Array<keyof ResidentFormValues> = [];
+
+        for (const [field, newValue] of extractedEntries) {
+          if (userEditedFieldsRef.current.has(field)) continue;
+          if (field === 'residential_status') continue;
+
+          const currentVal = String(currentValues[field] ?? '').trim();
+          const isDefaultNationality =
+            field === 'nationality' &&
+            !isEditing &&
+            currentVal === 'Ugandan' &&
+            newValue === 'Ugandan';
+          const wasPreviouslyAutoFilled = currentAutoFilled.has(field);
+
+          if (currentVal.length === 0 || isDefaultNationality || wasPreviouslyAutoFilled) {
+            updates[field] = newValue;
+            newlyFilled.push(field);
+          }
+        }
+
+        if (newlyFilled.length > 0) {
+          setValues((prev) => ({ ...prev, ...updates }));
+          setAutoFilledFields((prev) => {
+            const next = new Set(prev);
+            for (const f of newlyFilled) next.add(f);
+            return next;
+          });
+          setIdDetailsChecked(false);
+        } else if (parsed.foundCount === 0) {
+          setOcrNotice('Could not read the ID. Please type the details.');
+        }
+      } else {
+        const parsed = parseIdBackText(rawText);
+        if (parsed.foundCount === 0) {
+          setOcrNotice('Could not read the ID. Please type the details.');
+          return;
+        }
+
+        const backEntries: Array<[keyof ResidentFormValues, string]> = [];
+        if (parsed.village) backEntries.push(['village', parsed.village]);
+        if (parsed.parish) backEntries.push(['parish', parsed.parish]);
+        if (parsed.sub_county) backEntries.push(['sub_county', parsed.sub_county]);
+        if (parsed.district_of_origin) {
+          backEntries.push(['district_of_origin', parsed.district_of_origin]);
+        }
+
+        const currentValues = valuesRef.current;
+        const updates: Partial<ResidentFormValues> = {};
+        const newlyFilled: Array<keyof ResidentFormValues> = [];
+
+        for (const [field, newValue] of backEntries) {
+          if (userEditedFieldsRef.current.has(field)) continue;
+          if (field === 'residential_status') continue;
+          // Back of the card: only fill when the form field is currently empty
+          if (String(currentValues[field] ?? '').trim().length > 0) continue;
+          updates[field] = newValue;
+          newlyFilled.push(field);
+        }
+
+        if (newlyFilled.length > 0) {
+          setValues((prev) => ({ ...prev, ...updates }));
+          setAutoFilledFields((prev) => {
+            const next = new Set(prev);
+            for (const f of newlyFilled) next.add(f);
+            return next;
+          });
+          setIdDetailsChecked(false);
+        }
+      }
+    } catch {
+      if (ocrRunIdRef.current === runId) {
+        setOcrNotice('Could not read the ID. Please type the details.');
+      }
+    } finally {
+      if (ocrRunIdRef.current === runId) {
+        setReadingSide(null);
+      }
+    }
   }
 
   async function handleFileUpload(
@@ -175,20 +342,24 @@ export function ResidentFormView({
       if (nidFrontPreviewUrl) URL.revokeObjectURL(nidFrontPreviewUrl);
       setNidFrontPreviewUrl(preview);
       setUploadingNidFront(true);
+      // Read the local file inside the browser with Tesseract.js (never uploaded for reading)
+      void runIdOcr(file, 'front');
     } else {
       if (nidBackPreviewUrl) URL.revokeObjectURL(nidBackPreviewUrl);
       setNidBackPreviewUrl(preview);
       setUploadingNidBack(true);
+      // Read the local file inside the browser with Tesseract.js (never uploaded for reading)
+      void runIdOcr(file, 'back');
     }
 
     try {
       const fileId = await uploadTelegramFile(file);
       if (kind === 'photo') {
-        updateField('photo_file_id', fileId);
+        updateField('photo_file_id', fileId, { fromUser: false });
       } else if (kind === 'nid_front') {
-        updateField('nid_front_file_id', fileId);
+        updateField('nid_front_file_id', fileId, { fromUser: false });
       } else {
-        updateField('nid_back_file_id', fileId);
+        updateField('nid_back_file_id', fileId, { fromUser: false });
       }
     } catch (err) {
       URL.revokeObjectURL(preview);
@@ -230,6 +401,14 @@ export function ResidentFormView({
     setResidentConsented(false);
     setSavedNotice(false);
     setErrorMessage(null);
+    setReadingSide(null);
+    setOcrProgress(0);
+    setOcrNotice(null);
+    setIdExpiredWarning(false);
+    setAutoFilledFields(new Set());
+    setIdDetailsChecked(false);
+    userEditedFieldsRef.current = new Set();
+    ocrRunIdRef.current++;
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
@@ -272,6 +451,11 @@ export function ResidentFormView({
       setErrorMessage(
         'Please confirm that the resident (or parent/guardian) has consented before saving.'
       );
+      return;
+    }
+
+    if (autoFilledFields.size > 0 && !idDetailsChecked) {
+      setErrorMessage('Please check these details against the ID before saving.');
       return;
     }
 
@@ -321,9 +505,26 @@ export function ResidentFormView({
     }
   }
 
+  const hasAutoFilled = autoFilledFields.size > 0;
   const inputClass =
     'w-full min-h-[46px] px-3.5 py-2.5 rounded-xl border border-[#D4D0C5] bg-white text-[#18201D] text-base placeholder:text-[#8A948F] focus:outline-none focus:ring-2 focus:ring-[#14532D] focus:border-[#14532D]';
+  const autoFilledInputClass =
+    'w-full min-h-[46px] px-3.5 py-2.5 rounded-xl border border-[#EAB308] bg-[#FEF9C3] text-[#18201D] text-base placeholder:text-[#8A948F] focus:outline-none focus:ring-2 focus:ring-[#CA8A04] focus:border-[#CA8A04]';
+  const getInputClass = (field: keyof ResidentFormValues, mono = false) => {
+    const base = autoFilledFields.has(field) ? autoFilledInputClass : inputClass;
+    return mono ? `${base} font-mono` : base;
+  };
   const labelClass = 'block text-sm font-semibold text-[#18201D] mb-1.5';
+  const renderLabel = (htmlFor: string, text: string, field: keyof ResidentFormValues) => (
+    <label htmlFor={htmlFor} className="flex flex-wrap items-center gap-2 text-sm font-semibold text-[#18201D] mb-1.5">
+      <span>{text}</span>
+      {autoFilledFields.has(field) && (
+        <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-[#FEF08A] border border-[#EAB308]/60 text-[11px] font-bold text-[#854D0E] leading-none">
+          From ID
+        </span>
+      )}
+    </label>
+  );
 
   return (
     <main className="max-w-5xl mx-auto px-4 sm:px-6 py-6 sm:py-8">
@@ -521,7 +722,7 @@ export function ResidentFormView({
                     onClick={() => {
                       if (nidFrontPreviewUrl) URL.revokeObjectURL(nidFrontPreviewUrl);
                       setNidFrontPreviewUrl(null);
-                      updateField('nid_front_file_id', '');
+                      updateField('nid_front_file_id', '', { fromUser: false });
                     }}
                     className="min-h-[48px] min-w-[48px] flex items-center justify-center rounded-xl border border-[#FECACA] bg-[#FEF2F2] text-[#991B1B] hover:bg-[#FEE2E2] cursor-pointer"
                   >
@@ -529,6 +730,9 @@ export function ResidentFormView({
                   </button>
                 )}
               </div>
+              <p className="text-xs text-[#55605B] leading-snug">
+                Lay the card flat, use good light, avoid glare, fill the frame.
+              </p>
             </div>
 
             {/* National ID (Back) Upload */}
@@ -579,7 +783,7 @@ export function ResidentFormView({
                     onClick={() => {
                       if (nidBackPreviewUrl) URL.revokeObjectURL(nidBackPreviewUrl);
                       setNidBackPreviewUrl(null);
-                      updateField('nid_back_file_id', '');
+                      updateField('nid_back_file_id', '', { fromUser: false });
                     }}
                     className="min-h-[48px] min-w-[48px] flex items-center justify-center rounded-xl border border-[#FECACA] bg-[#FEF2F2] text-[#991B1B] hover:bg-[#FEE2E2] cursor-pointer"
                   >
@@ -587,8 +791,90 @@ export function ResidentFormView({
                   </button>
                 )}
               </div>
+              <p className="text-xs text-[#55605B] leading-snug">
+                Lay the card flat, use good light, avoid glare, fill the frame.
+              </p>
             </div>
           </div>
+
+          {/* Reading ID Progress Bar */}
+          {readingSide && (
+            <div
+              role="status"
+              className="mt-5 rounded-xl bg-[#F4F6F3] border border-[#DCE3DB] p-4 space-y-2.5"
+            >
+              <div className="flex items-center justify-between gap-3 text-sm font-semibold text-[#14532D]">
+                <span className="flex items-center gap-2">
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>Reading ID…</span>
+                </span>
+                <span className="font-mono text-xs">{ocrProgress}%</span>
+              </div>
+              <div className="w-full h-2.5 rounded-full bg-[#DCE3DB] overflow-hidden">
+                <div
+                  className="h-full bg-[#14532D] transition-all duration-200 rounded-full"
+                  style={{ width: `${Math.max(4, ocrProgress)}%` }}
+                />
+              </div>
+            </div>
+          )}
+
+          {/* Expired ID Warning */}
+          {idExpiredWarning && (
+            <div
+              role="alert"
+              className="mt-5 flex items-start gap-3 rounded-xl bg-[#FEF2F2] border border-[#FECACA] px-4 py-3.5 text-sm font-semibold text-[#991B1B]"
+            >
+              <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5" />
+              <span>This ID has expired</span>
+            </div>
+          )}
+
+          {/* OCR Could Not Read Notice */}
+          {ocrNotice && !readingSide && (
+            <div
+              role="status"
+              className="mt-5 flex items-start gap-3 rounded-xl bg-[#FEF3C7] border border-[#FCD34D] px-4 py-3.5 text-sm font-medium text-[#92400E]"
+            >
+              <AlertCircle className="w-5 h-5 shrink-0 mt-0.5" />
+              <span>{ocrNotice}</span>
+            </div>
+          )}
+
+          {/* Auto-filled Verification Banner */}
+          {hasAutoFilled && (
+            <div className="mt-5 rounded-xl bg-[#FEF9C3] border border-[#EAB308] p-4 space-y-3">
+              <div className="flex items-start gap-2.5 text-sm font-semibold text-[#854D0E]">
+                <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5" />
+                <span>Please check these details against the ID before saving.</span>
+              </div>
+              <button
+                type="button"
+                role="checkbox"
+                aria-checked={idDetailsChecked}
+                onClick={() => {
+                  setIdDetailsChecked((prev) => !prev);
+                  if (errorMessage) setErrorMessage(null);
+                }}
+                className={`w-full min-h-[48px] px-4 py-2.5 rounded-xl border text-left font-semibold text-sm flex items-center gap-3 transition-colors cursor-pointer ${
+                  idDetailsChecked
+                    ? 'bg-[#EEF5F0] border-[#14532D] text-[#14532D]'
+                    : 'bg-white border-[#CA8A04] text-[#18201D] hover:bg-[#FEFCE8]'
+                }`}
+              >
+                <span
+                  className={`w-5 h-5 rounded border flex items-center justify-center shrink-0 ${
+                    idDetailsChecked
+                      ? 'bg-[#14532D] border-[#14532D] text-white'
+                      : 'bg-white border-[#CA8A04]'
+                  }`}
+                >
+                  {idDetailsChecked && <Check className="w-3.5 h-3.5 stroke-[3]" />}
+                </span>
+                <span>I have checked the auto-filled details</span>
+              </button>
+            </div>
+          )}
         </section>
 
         {/* Personal */}
@@ -598,9 +884,7 @@ export function ResidentFormView({
           </h2>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
             <div className="sm:col-span-2">
-              <label htmlFor="name" className={labelClass}>
-                Full Name *
-              </label>
+              {renderLabel('name', 'Full Name *', 'name')}
               <input
                 id="name"
                 type="text"
@@ -608,19 +892,17 @@ export function ResidentFormView({
                 value={values.name}
                 onChange={(e) => updateField('name', e.target.value)}
                 placeholder="Surname and given names"
-                className={inputClass}
+                className={getInputClass('name')}
               />
             </div>
 
             <div>
-              <label htmlFor="sex" className={labelClass}>
-                Sex
-              </label>
+              {renderLabel('sex', 'Sex', 'sex')}
               <select
                 id="sex"
                 value={values.sex}
                 onChange={(e) => updateField('sex', e.target.value)}
-                className={inputClass}
+                className={getInputClass('sex')}
               >
                 <option value="">Select sex</option>
                 <option value="Male">Male</option>
@@ -629,22 +911,18 @@ export function ResidentFormView({
             </div>
 
             <div>
-              <label htmlFor="date_of_birth" className={labelClass}>
-                Date of Birth
-              </label>
+              {renderLabel('date_of_birth', 'Date of Birth', 'date_of_birth')}
               <input
                 id="date_of_birth"
                 type="date"
                 value={values.date_of_birth}
                 onChange={(e) => handleDobChange(e.target.value)}
-                className={`${inputClass} font-mono`}
+                className={getInputClass('date_of_birth', true)}
               />
             </div>
 
             <div>
-              <label htmlFor="age" className={labelClass}>
-                Age
-              </label>
+              {renderLabel('age', 'Age', 'age')}
               <input
                 id="age"
                 type="number"
@@ -654,21 +932,19 @@ export function ResidentFormView({
                 value={values.age}
                 onChange={(e) => updateField('age', e.target.value)}
                 placeholder="Years"
-                className={`${inputClass} font-mono`}
+                className={getInputClass('age', true)}
               />
             </div>
 
             <div>
-              <label htmlFor="nin" className={labelClass}>
-                NIN
-              </label>
+              {renderLabel('nin', 'NIN', 'nin')}
               <input
                 id="nin"
                 type="text"
                 value={values.nin}
                 onChange={(e) => updateField('nin', e.target.value.toUpperCase())}
                 placeholder="National ID Number"
-                className={`${inputClass} font-mono`}
+                className={getInputClass('nin', true)}
               />
             </div>
 
@@ -688,16 +964,14 @@ export function ResidentFormView({
             </div>
 
             <div>
-              <label htmlFor="nationality" className={labelClass}>
-                Nationality
-              </label>
+              {renderLabel('nationality', 'Nationality', 'nationality')}
               <input
                 id="nationality"
                 type="text"
                 value={values.nationality}
                 onChange={(e) => updateField('nationality', e.target.value)}
                 placeholder="e.g. Ugandan"
-                className={inputClass}
+                className={getInputClass('nationality')}
               />
             </div>
 
@@ -779,51 +1053,47 @@ export function ResidentFormView({
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <div>
-              <label htmlFor="district_of_origin" className={labelClass}>
-                District of Origin
-              </label>
+              {renderLabel('district_of_origin', 'District of Origin', 'district_of_origin')}
               <input
                 id="district_of_origin"
                 type="text"
                 value={values.district_of_origin}
                 onChange={(e) => updateField('district_of_origin', e.target.value)}
-                className={inputClass}
+                className={getInputClass('district_of_origin')}
               />
             </div>
             <div>
-              <label htmlFor="sub_county" className={labelClass}>
-                {villageProfile.area_type ? `Sub-County (${villageProfile.area_type})` : 'Sub-County'}
-              </label>
+              {renderLabel(
+                'sub_county',
+                villageProfile.area_type ? `Sub-County (${villageProfile.area_type})` : 'Sub-County',
+                'sub_county'
+              )}
               <input
                 id="sub_county"
                 type="text"
                 value={values.sub_county}
                 onChange={(e) => updateField('sub_county', e.target.value)}
-                className={inputClass}
+                className={getInputClass('sub_county')}
               />
             </div>
             <div>
-              <label htmlFor="parish" className={labelClass}>
-                Parish
-              </label>
+              {renderLabel('parish', 'Parish', 'parish')}
               <input
                 id="parish"
                 type="text"
                 value={values.parish}
                 onChange={(e) => updateField('parish', e.target.value)}
-                className={inputClass}
+                className={getInputClass('parish')}
               />
             </div>
             <div>
-              <label htmlFor="village" className={labelClass}>
-                Village
-              </label>
+              {renderLabel('village', 'Village', 'village')}
               <input
                 id="village"
                 type="text"
                 value={values.village}
                 onChange={(e) => updateField('village', e.target.value)}
-                className={inputClass}
+                className={getInputClass('village')}
               />
             </div>
           </div>
@@ -1214,7 +1484,8 @@ export function ResidentFormView({
               uploadingPhoto ||
               uploadingNidFront ||
               uploadingNidBack ||
-              (!isEditing && !residentConsented)
+              (!isEditing && !residentConsented) ||
+              (hasAutoFilled && !idDetailsChecked)
             }
             className="flex-1 min-h-[56px] px-6 py-4 rounded-xl bg-[#14532D] hover:bg-[#166534] active:scale-[0.99] disabled:opacity-60 disabled:cursor-not-allowed text-white font-bold text-lg flex items-center justify-center gap-2.5 transition-all cursor-pointer shadow-sm"
           >
