@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   CheckCircle2,
   ChevronRight,
+  CreditCard,
   Edit3,
   FileText,
   Loader2,
@@ -18,6 +19,7 @@ import { PaperRegisterPrint } from './PaperRegisterPrint';
 import { ResidentFormView } from './ResidentFormView';
 import { ResidentLcUpdatesSection } from './ResidentLcUpdatesSection';
 import { TelegramImage } from './TelegramImage';
+import { UpdateIdModal } from './UpdateIdModal';
 
 interface SearchResidentsViewProps {
   villageProfile: VillageProfile;
@@ -69,6 +71,7 @@ export function SearchResidentsView({
   const [showPaperPreview, setShowPaperPreview] = useState(false);
   const [justSavedEdit, setJustSavedEdit] = useState(false);
   const [includeIdPhotosInPrint, setIncludeIdPhotosInPrint] = useState(false);
+  const [showUpdateIdModal, setShowUpdateIdModal] = useState(false);
   const [enlargedImage, setEnlargedImage] = useState<{ fileId: string; title: string } | null>(
     null
   );
@@ -98,7 +101,7 @@ export function SearchResidentsView({
       if (cleaned.length > 0) {
         const escaped = cleaned.replace(/[,()]/g, ' ').trim();
         request = request.or(
-          `name.ilike.%${escaped}%,nin.ilike.%${escaped}%,vlg_card_no.ilike.%${escaped}%,village.ilike.%${escaped}%`
+          `name.ilike.%${escaped}%,nin.ilike.%${escaped}%,id_number.ilike.%${escaped}%,vlg_card_no.ilike.%${escaped}%,village.ilike.%${escaped}%`
         );
       }
 
@@ -172,6 +175,7 @@ export function SearchResidentsView({
                   setShowPaperPreview(false);
                   setJustSavedEdit(false);
                   setIncludeIdPhotosInPrint(false);
+                  setShowUpdateIdModal(false);
                   setEnlargedImage(null);
                 }}
                 className="inline-flex items-center gap-2 text-sm font-semibold text-[#14532D] hover:underline mb-2 cursor-pointer"
@@ -185,6 +189,9 @@ export function SearchResidentsView({
               <p className="text-sm text-[#55605B] mt-1 font-mono">
                 {[
                   selectedResident.vlg_card_no ? `Card: ${selectedResident.vlg_card_no}` : null,
+                  selectedResident.id_number
+                    ? `${selectedResident.id_type || 'ID'}: ${selectedResident.id_number}`
+                    : selectedResident.id_type || null,
                   selectedResident.nin ? `NIN: ${selectedResident.nin}` : null,
                   selectedResident.village || null,
                 ]
@@ -265,11 +272,40 @@ export function SearchResidentsView({
             </div>
           ) : (
             <div className="space-y-6">
-              {/* Photo & National ID */}
-              <section className="bg-white border border-[#E2DFD7] rounded-2xl p-5 sm:p-6">
-                <h2 className="text-base font-bold text-[#18201D] pb-3 mb-4 border-b border-[#EFECE4]">
-                  Photo &amp; National ID
-                </h2>
+              {/* Photo & ID */}
+              <section className="bg-white border border-[#E2DFD7] rounded-2xl p-5 sm:p-6 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[#EFECE4]">
+                  <div>
+                    <h2 className="text-base font-bold text-[#18201D]">
+                      Photo &amp; ID
+                    </h2>
+                    <p className="text-xs sm:text-sm text-[#55605B] mt-0.5">
+                      {selectedResident.id_type || selectedResident.id_number
+                        ? [
+                            selectedResident.id_type || 'ID Card',
+                            selectedResident.id_number ? `No. ${selectedResident.id_number}` : null,
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')
+                        : selectedResident.nid_front_file_id || selectedResident.nid_back_file_id
+                        ? 'ID Card on file'
+                        : 'No ID card on file'}
+                    </p>
+                  </div>
+                  {!isReadOnly && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setJustSavedEdit(false);
+                        setShowUpdateIdModal(true);
+                      }}
+                      className="min-h-[44px] px-4 py-2 rounded-xl border border-[#D4D0C5] bg-white hover:bg-[#F3F1EC] text-[#14532D] font-semibold text-sm flex items-center gap-2 cursor-pointer"
+                    >
+                      <CreditCard className="w-4 h-4" />
+                      <span>Update ID</span>
+                    </button>
+                  )}
+                </div>
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
                   <div>
                     <p className="text-xs font-semibold text-[#55605B] mb-2">Resident Photo</p>
@@ -282,7 +318,11 @@ export function SearchResidentsView({
                   </div>
                   <div>
                     <div className="flex items-center justify-between gap-2 mb-2">
-                      <p className="text-xs font-semibold text-[#55605B]">National ID (Front)</p>
+                      <p className="text-xs font-semibold text-[#55605B]">
+                        {selectedResident.id_type
+                          ? `${selectedResident.id_type} (Front)`
+                          : 'ID Card (Front)'}
+                      </p>
                       {selectedResident.nid_front_file_id && (
                         <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#14532D]">
                           <ZoomIn className="w-3.5 h-3.5" />
@@ -296,15 +336,17 @@ export function SearchResidentsView({
                         onClick={() =>
                           setEnlargedImage({
                             fileId: selectedResident.nid_front_file_id!,
-                            title: `${selectedResident.name} — National ID (Front)`,
+                            title: `${selectedResident.name} — ${
+                              selectedResident.id_type || 'ID Card'
+                            } (Front)`,
                           })
                         }
-                        aria-label="Enlarge National ID Front image"
+                        aria-label="Enlarge ID Card Front image"
                         className="w-full rounded-xl focus:outline-none focus:ring-2 focus:ring-[#14532D] cursor-zoom-in block"
                       >
                         <TelegramImage
                           fileId={selectedResident.nid_front_file_id}
-                          alt={`${selectedResident.name} National ID front`}
+                          alt={`${selectedResident.name} ID card front`}
                           emptyLabel="No front ID saved"
                           fit="contain"
                           className="w-full h-56 rounded-xl"
@@ -313,7 +355,7 @@ export function SearchResidentsView({
                     ) : (
                       <TelegramImage
                         fileId={null}
-                        alt={`${selectedResident.name} National ID front`}
+                        alt={`${selectedResident.name} ID card front`}
                         emptyLabel="No front ID saved"
                         fit="contain"
                         className="w-full h-56 rounded-xl"
@@ -322,7 +364,11 @@ export function SearchResidentsView({
                   </div>
                   <div>
                     <div className="flex items-center justify-between gap-2 mb-2">
-                      <p className="text-xs font-semibold text-[#55605B]">National ID (Back)</p>
+                      <p className="text-xs font-semibold text-[#55605B]">
+                        {selectedResident.id_type
+                          ? `${selectedResident.id_type} (Back)`
+                          : 'ID Card (Back)'}
+                      </p>
                       {selectedResident.nid_back_file_id && (
                         <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#14532D]">
                           <ZoomIn className="w-3.5 h-3.5" />
@@ -336,15 +382,17 @@ export function SearchResidentsView({
                         onClick={() =>
                           setEnlargedImage({
                             fileId: selectedResident.nid_back_file_id!,
-                            title: `${selectedResident.name} — National ID (Back)`,
+                            title: `${selectedResident.name} — ${
+                              selectedResident.id_type || 'ID Card'
+                            } (Back)`,
                           })
                         }
-                        aria-label="Enlarge National ID Back image"
+                        aria-label="Enlarge ID Card Back image"
                         className="w-full rounded-xl focus:outline-none focus:ring-2 focus:ring-[#14532D] cursor-zoom-in block"
                       >
                         <TelegramImage
                           fileId={selectedResident.nid_back_file_id}
-                          alt={`${selectedResident.name} National ID back`}
+                          alt={`${selectedResident.name} ID card back`}
                           emptyLabel="No back ID saved"
                           fit="contain"
                           className="w-full h-56 rounded-xl"
@@ -353,7 +401,7 @@ export function SearchResidentsView({
                     ) : (
                       <TelegramImage
                         fileId={null}
-                        alt={`${selectedResident.name} National ID back`}
+                        alt={`${selectedResident.name} ID card back`}
                         emptyLabel="No back ID saved"
                         fit="contain"
                         className="w-full h-56 rounded-xl"
@@ -374,6 +422,8 @@ export function SearchResidentsView({
                   <DetailRow label="Sex" value={selectedResident.sex} />
                   <DetailRow label="Age" value={selectedResident.age} mono />
                   <DetailRow label="Date of Birth" value={selectedResident.date_of_birth} mono />
+                  <DetailRow label="ID Type" value={selectedResident.id_type} />
+                  <DetailRow label="ID Number" value={selectedResident.id_number} mono />
                   <DetailRow label="NIN" value={selectedResident.nin} mono />
                   <DetailRow label="Tel" value={selectedResident.tel} mono />
                   <DetailRow label="Nationality" value={selectedResident.nationality} />
@@ -496,6 +546,24 @@ export function SearchResidentsView({
           </div>
         )}
 
+        {/* Update ID Modal */}
+        {showUpdateIdModal && !isReadOnly && (
+          <UpdateIdModal
+            resident={selectedResident}
+            isReadOnly={isReadOnly}
+            onSubscriptionExpired={onSubscriptionExpired}
+            onSaved={(updated) => {
+              setSelectedResident(updated);
+              setResults((prev) =>
+                prev.map((item) => (item.id === updated.id ? updated : item))
+              );
+              setShowUpdateIdModal(false);
+              setJustSavedEdit(true);
+            }}
+            onClose={() => setShowUpdateIdModal(false)}
+          />
+        )}
+
         {/* Official Paper Register Sheet for Print */}
         <div className="hidden print:block">
           <PaperRegisterPrint
@@ -599,6 +667,7 @@ export function SearchResidentsView({
                   setShowPaperPreview(false);
                   setJustSavedEdit(false);
                   setIncludeIdPhotosInPrint(false);
+                  setShowUpdateIdModal(false);
                   setEnlargedImage(null);
                 }}
                 className="w-full min-h-[72px] px-5 py-4 text-left hover:bg-[#F8F7F4] active:bg-[#EFECE4] flex items-center justify-between gap-4 transition-colors cursor-pointer"

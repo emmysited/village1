@@ -146,7 +146,7 @@ export function DashboardView({
             >
               {isReadOnly
                 ? 'Disabled until monthly subscription is renewed.'
-                : 'Add a new resident with photo, National ID, and household details.'}
+                : 'Add a new resident with photo, ID card, and household details.'}
             </p>
           </div>
         </button>

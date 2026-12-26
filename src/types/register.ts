@@ -1,5 +1,23 @@
 export type ResidentialStatus = 'Ownership' | 'Tenant' | 'Working Resident' | '';
 
+export const ID_TYPE_OPTIONS = [
+  'National ID',
+  'Old National ID',
+  'Driving Permit',
+  'Passport',
+  "Voter's Card",
+  'Refugee ID',
+  'Student ID',
+  'Employee ID',
+  'Other',
+] as const;
+
+export type IdType = (typeof ID_TYPE_OPTIONS)[number];
+
+export function isOcrSupportedIdType(idType: string | null | undefined): boolean {
+  return idType === 'National ID' || idType === 'Old National ID';
+}
+
 export interface Resident {
   id?: string | number;
   created_at?: string;
@@ -49,6 +67,8 @@ export interface Resident {
   registration_date: string | null;
   vlg_card_no: string | null;
   photo_file_id: string | null;
+  id_type: string | null;
+  id_number: string | null;
   nid_front_file_id: string | null;
   nid_back_file_id: string | null;
 }
@@ -92,6 +112,8 @@ export interface ResidentFormValues {
   registration_date: string;
   vlg_card_no: string;
   photo_file_id: string;
+  id_type: string;
+  id_number: string;
   nid_front_file_id: string;
   nid_back_file_id: string;
 }
@@ -201,6 +223,8 @@ export function createEmptyResidentForm(): ResidentFormValues {
     registration_date: getTodayDateInput(),
     vlg_card_no: '',
     photo_file_id: '',
+    id_type: 'National ID',
+    id_number: '',
     nid_front_file_id: '',
     nid_back_file_id: '',
   };
@@ -257,6 +281,8 @@ export function residentToFormValues(resident: Resident): ResidentFormValues {
     registration_date: stringOrEmpty(resident.registration_date) || getTodayDateInput(),
     vlg_card_no: stringOrEmpty(resident.vlg_card_no),
     photo_file_id: stringOrEmpty(resident.photo_file_id),
+    id_type: stringOrEmpty(resident.id_type),
+    id_number: stringOrEmpty(resident.id_number),
     nid_front_file_id: stringOrEmpty(resident.nid_front_file_id),
     nid_back_file_id: stringOrEmpty(resident.nid_back_file_id),
   };
@@ -314,6 +340,8 @@ export function formValuesToPayload(values: ResidentFormValues): Omit<Resident, 
     registration_date: toNullableText(values.registration_date),
     vlg_card_no: toNullableText(values.vlg_card_no),
     photo_file_id: toNullableText(values.photo_file_id),
+    id_type: toNullableText(values.id_type),
+    id_number: toNullableText(values.id_number),
     nid_front_file_id: toNullableText(values.nid_front_file_id),
     nid_back_file_id: toNullableText(values.nid_back_file_id),
   };

@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import {
   calculateAgeFromDob,
+  formatIdExpiryDate,
   parseIdBackText,
   parseIdFrontText,
   readIdImageText,
@@ -23,6 +24,8 @@ import { getSaveErrorMessage, SUBSCRIPTION_EXPIRED_SAVE_ERROR } from '../lib/sub
 import {
   createEmptyResidentForm,
   formValuesToPayload,
+  ID_TYPE_OPTIONS,
+  isOcrSupportedIdType,
   residentToFormValues,
   type Resident,
   type ResidentFormValues,
@@ -94,11 +97,21 @@ export function ResidentFormView({
   const [savedNotice, setSavedNotice] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
+  const [noIdCard, setNoIdCard] = useState<boolean>(() => {
+    if (!initialResident) return false;
+    return (
+      !initialResident.id_type &&
+      !initialResident.id_number &&
+      !initialResident.nid_front_file_id &&
+      !initialResident.nid_back_file_id
+    );
+  });
+
   // Client-side OCR state (never uploaded for reading)
   const [readingSide, setReadingSide] = useState<'front' | 'back' | null>(null);
   const [ocrProgress, setOcrProgress] = useState(0);
   const [ocrNotice, setOcrNotice] = useState<string | null>(null);
-  const [idExpiredWarning, setIdExpiredWarning] = useState(false);
+  const [idExpiredDate, setIdExpiredDate] = useState<string | null>(null);
   const [autoFilledFields, setAutoFilledFields] = useState<Set<keyof ResidentFormValues>>(
     () => new Set()
   );
@@ -128,10 +141,18 @@ export function ResidentFormView({
     setResidentConsented(false);
     setSavedNotice(false);
     setErrorMessage(null);
+    setNoIdCard(
+      initialResident
+        ? !initialResident.id_type &&
+            !initialResident.id_number &&
+            !initialResident.nid_front_file_id &&
+            !initialResident.nid_back_file_id
+        : false
+    );
     setReadingSide(null);
     setOcrProgress(0);
     setOcrNotice(null);
-    setIdExpiredWarning(false);
+    setIdExpiredDate(null);
     setAutoFilledFields(new Set());
     setIdDetailsChecked(false);
     userEditedFieldsRef.current = new Set();
@@ -220,14 +241,15 @@ export function ResidentFormView({
       if (side === 'front') {
         const parsed = parseIdFrontText(rawText);
 
-        if (parsed.is_expired) {
-          setIdExpiredWarning(true);
+        if (parsed.is_expired && parsed.expiry_date) {
+          setIdExpiredDate(parsed.expiry_date);
         } else if (parsed.expiry_date) {
-          setIdExpiredWarning(false);
+          setIdExpiredDate(null);
         }
 
         const extractedEntries: Array<[keyof ResidentFormValues, string]> = [];
         if (parsed.nin) extractedEntries.push(['nin', parsed.nin]);
+        if (parsed.card_number) extractedEntries.push(['id_number', parsed.card_number]);
         if (parsed.sex) extractedEntries.push(['sex', parsed.sex]);
         if (parsed.date_of_birth) extractedEntries.push(['date_of_birth', parsed.date_of_birth]);
         if (parsed.age) extractedEntries.push(['age', parsed.age]);
@@ -333,6 +355,8 @@ export function ResidentFormView({
     setErrorMessage(null);
     setSavedNotice(false);
 
+    const ocrAllowed = isOcrSupportedIdType(valuesRef.current.id_type);
+
     const preview = URL.createObjectURL(file);
     if (kind === 'photo') {
       if (photoPreviewUrl) URL.revokeObjectURL(photoPreviewUrl);
@@ -342,14 +366,18 @@ export function ResidentFormView({
       if (nidFrontPreviewUrl) URL.revokeObjectURL(nidFrontPreviewUrl);
       setNidFrontPreviewUrl(preview);
       setUploadingNidFront(true);
-      // Read the local file inside the browser with Tesseract.js (never uploaded for reading)
-      void runIdOcr(file, 'front');
+      // Only run Tesseract OCR for National ID or Old National ID
+      if (ocrAllowed) {
+        void runIdOcr(file, 'front');
+      }
     } else {
       if (nidBackPreviewUrl) URL.revokeObjectURL(nidBackPreviewUrl);
       setNidBackPreviewUrl(preview);
       setUploadingNidBack(true);
-      // Read the local file inside the browser with Tesseract.js (never uploaded for reading)
-      void runIdOcr(file, 'back');
+      // Only run Tesseract OCR for National ID or Old National ID
+      if (ocrAllowed) {
+        void runIdOcr(file, 'back');
+      }
     }
 
     try {
@@ -374,8 +402,8 @@ export function ResidentFormView({
         kind === 'photo'
           ? 'Photo upload failed'
           : kind === 'nid_front'
-          ? 'National ID (Front) upload failed'
-          : 'National ID (Back) upload failed';
+          ? 'ID Card (Front) upload failed'
+          : 'ID Card (Back) upload failed';
       setErrorMessage(
         `${label}: ${err instanceof Error ? err.message : 'Please check your connection and try again.'}`
       );
@@ -390,6 +418,33 @@ export function ResidentFormView({
     }
   }
 
+  function handleToggleNoIdCard() {
+    setNoIdCard((prev) => {
+      const next = !prev;
+      if (next) {
+        ocrRunIdRef.current++;
+        setReadingSide(null);
+        setOcrProgress(0);
+        setOcrNotice(null);
+        setIdExpiredDate(null);
+      }
+      return next;
+    });
+    if (errorMessage) setErrorMessage(null);
+    if (savedNotice) setSavedNotice(false);
+  }
+
+  function handleIdTypeChange(nextType: string) {
+    updateField('id_type', nextType);
+    if (!isOcrSupportedIdType(nextType)) {
+      ocrRunIdRef.current++;
+      setReadingSide(null);
+      setOcrProgress(0);
+      setOcrNotice(null);
+      setIdExpiredDate(null);
+    }
+  }
+
   function handleResetNew() {
     setValues(buildInitialValues(null, villageProfile));
     if (photoPreviewUrl) URL.revokeObjectURL(photoPreviewUrl);
@@ -401,10 +456,11 @@ export function ResidentFormView({
     setResidentConsented(false);
     setSavedNotice(false);
     setErrorMessage(null);
+    setNoIdCard(false);
     setReadingSide(null);
     setOcrProgress(0);
     setOcrNotice(null);
-    setIdExpiredWarning(false);
+    setIdExpiredDate(null);
     setAutoFilledFields(new Set());
     setIdDetailsChecked(false);
     userEditedFieldsRef.current = new Set();
@@ -427,24 +483,16 @@ export function ResidentFormView({
       return;
     }
 
-    if (uploadingPhoto || uploadingNidFront || uploadingNidBack) {
-      setErrorMessage('Please wait for all photo and National ID uploads to finish.');
+    if (uploadingPhoto || (!noIdCard && (uploadingNidFront || uploadingNidBack))) {
+      setErrorMessage('Please wait for all photo and ID uploads to finish.');
       return;
     }
 
-    if (!isEditing) {
-      if (!values.nid_front_file_id && !values.nid_back_file_id) {
-        setErrorMessage('Please upload both National ID (Front) and National ID (Back) photos before saving.');
-        return;
-      }
-      if (!values.nid_front_file_id) {
-        setErrorMessage('Please upload the National ID (Front) photo before saving.');
-        return;
-      }
-      if (!values.nid_back_file_id) {
-        setErrorMessage('Please upload the National ID (Back) photo before saving.');
-        return;
-      }
+    if (!isEditing && !noIdCard && !values.nid_front_file_id) {
+      setErrorMessage(
+        'Please upload the ID Card (Front) photo, or tick "Resident has no ID card".'
+      );
+      return;
     }
 
     if (!isEditing && !residentConsented) {
@@ -461,7 +509,17 @@ export function ResidentFormView({
 
     setSaving(true);
     try {
-      const payload = formValuesToPayload(values);
+      const payload = formValuesToPayload(
+        noIdCard
+          ? {
+              ...values,
+              id_type: '',
+              id_number: '',
+              nid_front_file_id: '',
+              nid_back_file_id: '',
+            }
+          : values
+      );
 
       if (isEditing && initialResident?.id !== undefined) {
         const { data, error } = await supabase
@@ -615,12 +673,76 @@ export function ResidentFormView({
           </div>
         </section>
 
-        {/* Photo & National ID Uploads */}
-        <section className="bg-white border border-[#E2DFD7] rounded-2xl p-5 sm:p-6">
-          <h2 className="text-lg font-bold text-[#18201D] pb-3 mb-5 border-b border-[#EFECE4]">
-            02. Photo &amp; National ID
+        {/* Photo & ID Section */}
+        <section className="bg-white border border-[#E2DFD7] rounded-2xl p-5 sm:p-6 space-y-5">
+          <h2 className="text-lg font-bold text-[#18201D] pb-3 border-b border-[#EFECE4]">
+            02. Photo &amp; ID
           </h2>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+
+          {/* Resident has no ID card toggle */}
+          <button
+            type="button"
+            role="checkbox"
+            aria-checked={noIdCard}
+            onClick={handleToggleNoIdCard}
+            className={`w-full sm:w-auto min-h-[48px] px-4 py-2.5 rounded-xl border text-left font-semibold text-sm flex items-center gap-3 transition-colors cursor-pointer ${
+              noIdCard
+                ? 'bg-[#EEF5F0] border-[#14532D] text-[#14532D]'
+                : 'bg-[#FAF9F6] border-[#D4D0C5] text-[#18201D] hover:bg-[#F1EFE9]'
+            }`}
+          >
+            <span
+              className={`w-5 h-5 rounded border flex items-center justify-center shrink-0 ${
+                noIdCard
+                  ? 'bg-[#14532D] border-[#14532D] text-white'
+                  : 'bg-white border-[#9CA3AF]'
+              }`}
+            >
+              {noIdCard && <Check className="w-3.5 h-3.5 stroke-[3]" />}
+            </span>
+            <span>Resident has no ID card</span>
+          </button>
+
+          {/* ID Type & ID Number (hidden when no ID card) */}
+          {!noIdCard && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label htmlFor="id_type" className={labelClass}>
+                  ID Type
+                </label>
+                <select
+                  id="id_type"
+                  value={values.id_type}
+                  onChange={(e) => handleIdTypeChange(e.target.value)}
+                  className={inputClass}
+                >
+                  <option value="">Select ID type</option>
+                  {ID_TYPE_OPTIONS.map((option) => (
+                    <option key={option} value={option}>
+                      {option}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                {renderLabel('id_number', 'ID Number', 'id_number')}
+                <input
+                  id="id_number"
+                  type="text"
+                  value={values.id_number}
+                  onChange={(e) => updateField('id_number', e.target.value)}
+                  placeholder="Card / document number"
+                  className={getInputClass('id_number', true)}
+                />
+              </div>
+            </div>
+          )}
+
+          <div
+            className={`grid grid-cols-1 gap-6 ${
+              noIdCard ? 'md:grid-cols-1 max-w-sm' : 'md:grid-cols-3'
+            }`}
+          >
             {/* Resident Photo Upload */}
             <div className="flex flex-col gap-3">
               <span className="text-sm font-semibold text-[#18201D]">Resident Photo</span>
@@ -674,134 +796,138 @@ export function ResidentFormView({
               </div>
             </div>
 
-            {/* National ID (Front) Upload */}
-            <div className="flex flex-col gap-3">
-              <span className="text-sm font-semibold text-[#18201D]">
-                National ID (Front){!isEditing ? ' *' : ''}
-              </span>
-              <TelegramImage
-                fileId={values.nid_front_file_id}
-                localPreviewUrl={nidFrontPreviewUrl}
-                alt="National ID front"
-                emptyLabel="No front ID photo uploaded"
-                fit="contain"
-                className="w-full h-48 rounded-xl"
-              />
-              <input
-                ref={nidFrontInputRef}
-                type="file"
-                accept="image/*"
-                onChange={(e) => handleFileUpload(e, 'nid_front')}
-                className="sr-only"
-              />
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  disabled={uploadingNidFront}
-                  onClick={() => nidFrontInputRef.current?.click()}
-                  className="flex-1 min-h-[48px] px-4 py-2.5 rounded-xl border border-[#D4D0C5] bg-[#F8F7F4] hover:bg-[#EFECE4] text-[#18201D] font-semibold text-sm flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
-                >
-                  {uploadingNidFront ? (
-                    <>
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                      <span>Uploading...</span>
-                    </>
-                  ) : (
-                    <>
-                      <CreditCard className="w-4 h-4" />
-                      <span>
-                        {values.nid_front_file_id ? 'Replace Front ID' : 'Upload Front ID'}
-                      </span>
-                    </>
-                  )}
-                </button>
-                {(values.nid_front_file_id || nidFrontPreviewUrl) && !uploadingNidFront && (
+            {/* ID Card (Front) Upload */}
+            {!noIdCard && (
+              <div className="flex flex-col gap-3">
+                <span className="text-sm font-semibold text-[#18201D]">
+                  ID Card (Front){!isEditing ? ' *' : ''}
+                </span>
+                <TelegramImage
+                  fileId={values.nid_front_file_id}
+                  localPreviewUrl={nidFrontPreviewUrl}
+                  alt="ID card front"
+                  emptyLabel="No front ID photo uploaded"
+                  fit="contain"
+                  className="w-full h-48 rounded-xl"
+                />
+                <input
+                  ref={nidFrontInputRef}
+                  type="file"
+                  accept="image/*"
+                  onChange={(e) => handleFileUpload(e, 'nid_front')}
+                  className="sr-only"
+                />
+                <div className="flex items-center gap-2">
                   <button
                     type="button"
-                    aria-label="Remove National ID front"
-                    onClick={() => {
-                      if (nidFrontPreviewUrl) URL.revokeObjectURL(nidFrontPreviewUrl);
-                      setNidFrontPreviewUrl(null);
-                      updateField('nid_front_file_id', '', { fromUser: false });
-                    }}
-                    className="min-h-[48px] min-w-[48px] flex items-center justify-center rounded-xl border border-[#FECACA] bg-[#FEF2F2] text-[#991B1B] hover:bg-[#FEE2E2] cursor-pointer"
+                    disabled={uploadingNidFront}
+                    onClick={() => nidFrontInputRef.current?.click()}
+                    className="flex-1 min-h-[48px] px-4 py-2.5 rounded-xl border border-[#D4D0C5] bg-[#F8F7F4] hover:bg-[#EFECE4] text-[#18201D] font-semibold text-sm flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
                   >
-                    <Trash2 className="w-4 h-4" />
+                    {uploadingNidFront ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        <span>Uploading...</span>
+                      </>
+                    ) : (
+                      <>
+                        <CreditCard className="w-4 h-4" />
+                        <span>
+                          {values.nid_front_file_id ? 'Replace Front' : 'Upload Front'}
+                        </span>
+                      </>
+                    )}
                   </button>
-                )}
+                  {(values.nid_front_file_id || nidFrontPreviewUrl) && !uploadingNidFront && (
+                    <button
+                      type="button"
+                      aria-label="Remove ID card front"
+                      onClick={() => {
+                        if (nidFrontPreviewUrl) URL.revokeObjectURL(nidFrontPreviewUrl);
+                        setNidFrontPreviewUrl(null);
+                        updateField('nid_front_file_id', '', { fromUser: false });
+                      }}
+                      className="min-h-[48px] min-w-[48px] flex items-center justify-center rounded-xl border border-[#FECACA] bg-[#FEF2F2] text-[#991B1B] hover:bg-[#FEE2E2] cursor-pointer"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
+                <p className="text-xs text-[#55605B] leading-snug">
+                  Lay the card flat, use good light, avoid glare, fill the frame.
+                </p>
               </div>
-              <p className="text-xs text-[#55605B] leading-snug">
-                Lay the card flat, use good light, avoid glare, fill the frame.
-              </p>
-            </div>
+            )}
 
-            {/* National ID (Back) Upload */}
-            <div className="flex flex-col gap-3">
-              <span className="text-sm font-semibold text-[#18201D]">
-                National ID (Back){!isEditing ? ' *' : ''}
-              </span>
-              <TelegramImage
-                fileId={values.nid_back_file_id}
-                localPreviewUrl={nidBackPreviewUrl}
-                alt="National ID back"
-                emptyLabel="No back ID photo uploaded"
-                fit="contain"
-                className="w-full h-48 rounded-xl"
-              />
-              <input
-                ref={nidBackInputRef}
-                type="file"
-                accept="image/*"
-                onChange={(e) => handleFileUpload(e, 'nid_back')}
-                className="sr-only"
-              />
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  disabled={uploadingNidBack}
-                  onClick={() => nidBackInputRef.current?.click()}
-                  className="flex-1 min-h-[48px] px-4 py-2.5 rounded-xl border border-[#D4D0C5] bg-[#F8F7F4] hover:bg-[#EFECE4] text-[#18201D] font-semibold text-sm flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
-                >
-                  {uploadingNidBack ? (
-                    <>
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                      <span>Uploading...</span>
-                    </>
-                  ) : (
-                    <>
-                      <CreditCard className="w-4 h-4" />
-                      <span>
-                        {values.nid_back_file_id ? 'Replace Back ID' : 'Upload Back ID'}
-                      </span>
-                    </>
-                  )}
-                </button>
-                {(values.nid_back_file_id || nidBackPreviewUrl) && !uploadingNidBack && (
+            {/* ID Card (Back) Upload — Optional */}
+            {!noIdCard && (
+              <div className="flex flex-col gap-3">
+                <span className="text-sm font-semibold text-[#18201D]">
+                  ID Card (Back) <span className="font-normal text-[#55605B]">(Optional)</span>
+                </span>
+                <TelegramImage
+                  fileId={values.nid_back_file_id}
+                  localPreviewUrl={nidBackPreviewUrl}
+                  alt="ID card back"
+                  emptyLabel="No back ID photo uploaded"
+                  fit="contain"
+                  className="w-full h-48 rounded-xl"
+                />
+                <input
+                  ref={nidBackInputRef}
+                  type="file"
+                  accept="image/*"
+                  onChange={(e) => handleFileUpload(e, 'nid_back')}
+                  className="sr-only"
+                />
+                <div className="flex items-center gap-2">
                   <button
                     type="button"
-                    aria-label="Remove National ID back"
-                    onClick={() => {
-                      if (nidBackPreviewUrl) URL.revokeObjectURL(nidBackPreviewUrl);
-                      setNidBackPreviewUrl(null);
-                      updateField('nid_back_file_id', '', { fromUser: false });
-                    }}
-                    className="min-h-[48px] min-w-[48px] flex items-center justify-center rounded-xl border border-[#FECACA] bg-[#FEF2F2] text-[#991B1B] hover:bg-[#FEE2E2] cursor-pointer"
+                    disabled={uploadingNidBack}
+                    onClick={() => nidBackInputRef.current?.click()}
+                    className="flex-1 min-h-[48px] px-4 py-2.5 rounded-xl border border-[#D4D0C5] bg-[#F8F7F4] hover:bg-[#EFECE4] text-[#18201D] font-semibold text-sm flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
                   >
-                    <Trash2 className="w-4 h-4" />
+                    {uploadingNidBack ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        <span>Uploading...</span>
+                      </>
+                    ) : (
+                      <>
+                        <CreditCard className="w-4 h-4" />
+                        <span>
+                          {values.nid_back_file_id ? 'Replace Back' : 'Upload Back (Optional)'}
+                        </span>
+                      </>
+                    )}
                   </button>
-                )}
+                  {(values.nid_back_file_id || nidBackPreviewUrl) && !uploadingNidBack && (
+                    <button
+                      type="button"
+                      aria-label="Remove ID card back"
+                      onClick={() => {
+                        if (nidBackPreviewUrl) URL.revokeObjectURL(nidBackPreviewUrl);
+                        setNidBackPreviewUrl(null);
+                        updateField('nid_back_file_id', '', { fromUser: false });
+                      }}
+                      className="min-h-[48px] min-w-[48px] flex items-center justify-center rounded-xl border border-[#FECACA] bg-[#FEF2F2] text-[#991B1B] hover:bg-[#FEE2E2] cursor-pointer"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
+                <p className="text-xs text-[#55605B] leading-snug">
+                  Lay the card flat, use good light, avoid glare, fill the frame.
+                </p>
               </div>
-              <p className="text-xs text-[#55605B] leading-snug">
-                Lay the card flat, use good light, avoid glare, fill the frame.
-              </p>
-            </div>
+            )}
           </div>
 
           {/* Reading ID Progress Bar */}
-          {readingSide && (
+          {!noIdCard && readingSide && (
             <div
               role="status"
-              className="mt-5 rounded-xl bg-[#F4F6F3] border border-[#DCE3DB] p-4 space-y-2.5"
+              className="rounded-xl bg-[#F4F6F3] border border-[#DCE3DB] p-4 space-y-2.5"
             >
               <div className="flex items-center justify-between gap-3 text-sm font-semibold text-[#14532D]">
                 <span className="flex items-center gap-2">
@@ -819,31 +945,27 @@ export function ResidentFormView({
             </div>
           )}
 
-          {/* Expired ID Warning */}
-          {idExpiredWarning && (
-            <div
-              role="alert"
-              className="mt-5 flex items-start gap-3 rounded-xl bg-[#FEF2F2] border border-[#FECACA] px-4 py-3.5 text-sm font-semibold text-[#991B1B]"
-            >
-              <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5" />
-              <span>This ID has expired</span>
-            </div>
+          {/* Neutral Expired ID Note (never blocks saving) */}
+          {!noIdCard && idExpiredDate && (
+            <p className="text-xs sm:text-sm text-[#55605B]">
+              ID expired on {formatIdExpiryDate(idExpiredDate)}. Update when the new one arrives.
+            </p>
           )}
 
           {/* OCR Could Not Read Notice */}
-          {ocrNotice && !readingSide && (
+          {!noIdCard && ocrNotice && !readingSide && (
             <div
               role="status"
-              className="mt-5 flex items-start gap-3 rounded-xl bg-[#FEF3C7] border border-[#FCD34D] px-4 py-3.5 text-sm font-medium text-[#92400E]"
+              className="flex items-start gap-3 rounded-xl bg-[#FEF3C7] border border-[#FCD34D] px-4 py-3.5 text-sm font-medium text-[#92400E]"
             >
               <AlertCircle className="w-5 h-5 shrink-0 mt-0.5" />
               <span>{ocrNotice}</span>
             </div>
           )}
 
-          {/* Auto-filled Verification Banner */}
+          {/* Auto-filled Verification Banner (shown only when something was auto-filled) */}
           {hasAutoFilled && (
-            <div className="mt-5 rounded-xl bg-[#FEF9C3] border border-[#EAB308] p-4 space-y-3">
+            <div className="rounded-xl bg-[#FEF9C3] border border-[#EAB308] p-4 space-y-3">
               <div className="flex items-start gap-2.5 text-sm font-semibold text-[#854D0E]">
                 <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5" />
                 <span>Please check these details against the ID before saving.</span>
