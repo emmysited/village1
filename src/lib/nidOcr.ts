@@ -33,7 +33,6 @@ declare global {
 
 export interface NidFrontResult {
   nin?: string;
-  card_number?: string;
   sex?: 'Male' | 'Female';
   date_of_birth?: string; // YYYY-MM-DD
   age?: string;
@@ -426,39 +425,6 @@ function extractNin(rawText: string): string | undefined {
   return undefined;
 }
 
-function extractCardNumber(lines: string[]): string | undefined {
-  const labelRegex = /\b(?:CARD\s*(?:NO\.?|NUMBER)|DOC(?:UMENT)?\s*(?:NO\.?|NUMBER))\b/i;
-
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    const match = labelRegex.exec(line);
-    if (!match) continue;
-
-    // 1. Same line after label
-    const sameLineAfter = line
-      .slice(match.index + match[0].length)
-      .replace(/^[:;/.\s#-]+/, '')
-      .trim();
-    const sameToken = /^([A-Za-z0-9]{5,20})\b/.exec(sameLineAfter);
-    if (sameToken) {
-      const candidate = sameToken[1].toUpperCase().replace(/O/g, '0').replace(/I/g, '1');
-      if (/\d{4,}/.test(candidate)) return candidate;
-    }
-
-    // 2. Next line
-    if (i + 1 < lines.length) {
-      const nextLine = lines[i + 1].trim();
-      const nextToken = /^([A-Za-z0-9]{5,20})\b/.exec(nextLine);
-      if (nextToken) {
-        const candidate = nextToken[1].toUpperCase().replace(/O/g, '0').replace(/I/g, '1');
-        if (/\d{4,}/.test(candidate)) return candidate;
-      }
-    }
-  }
-
-  return undefined;
-}
-
 export function formatIdExpiryDate(yyyyMmDd: string): string {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(yyyyMmDd);
   if (!match) return yyyyMmDd;
@@ -536,12 +502,6 @@ export function parseIdFrontText(rawText: string): NidFrontResult {
   const nin = extractNin(rawText);
   if (nin) {
     result.nin = nin;
-    result.foundCount++;
-  }
-
-  const cardNumber = extractCardNumber(lines);
-  if (cardNumber) {
-    result.card_number = cardNumber;
     result.foundCount++;
   }
 

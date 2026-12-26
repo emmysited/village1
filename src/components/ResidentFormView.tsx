@@ -24,8 +24,6 @@ import { getSaveErrorMessage, SUBSCRIPTION_EXPIRED_SAVE_ERROR } from '../lib/sub
 import {
   createEmptyResidentForm,
   formValuesToPayload,
-  ID_TYPE_OPTIONS,
-  isOcrSupportedIdType,
   residentToFormValues,
   type Resident,
   type ResidentFormValues,
@@ -99,18 +97,12 @@ export function ResidentFormView({
 
   const [noIdCard, setNoIdCard] = useState<boolean>(() => {
     if (!initialResident) return false;
-    return (
-      !initialResident.id_type &&
-      !initialResident.id_number &&
-      !initialResident.nid_front_file_id &&
-      !initialResident.nid_back_file_id
-    );
+    return !initialResident.nid_front_file_id && !initialResident.nid_back_file_id;
   });
 
   // Client-side OCR state (never uploaded for reading)
   const [readingSide, setReadingSide] = useState<'front' | 'back' | null>(null);
   const [ocrProgress, setOcrProgress] = useState(0);
-  const [ocrNotice, setOcrNotice] = useState<string | null>(null);
   const [idExpiredDate, setIdExpiredDate] = useState<string | null>(null);
   const [autoFilledFields, setAutoFilledFields] = useState<Set<keyof ResidentFormValues>>(
     () => new Set()
@@ -143,15 +135,11 @@ export function ResidentFormView({
     setErrorMessage(null);
     setNoIdCard(
       initialResident
-        ? !initialResident.id_type &&
-            !initialResident.id_number &&
-            !initialResident.nid_front_file_id &&
-            !initialResident.nid_back_file_id
+        ? !initialResident.nid_front_file_id && !initialResident.nid_back_file_id
         : false
     );
     setReadingSide(null);
     setOcrProgress(0);
-    setOcrNotice(null);
     setIdExpiredDate(null);
     setAutoFilledFields(new Set());
     setIdDetailsChecked(false);
@@ -227,7 +215,6 @@ export function ResidentFormView({
     const runId = ++ocrRunIdRef.current;
     setReadingSide(side);
     setOcrProgress(0);
-    setOcrNotice(null);
 
     try {
       const rawText = await readIdImageText(file, (percent) => {
@@ -249,15 +236,13 @@ export function ResidentFormView({
 
         const extractedEntries: Array<[keyof ResidentFormValues, string]> = [];
         if (parsed.nin) extractedEntries.push(['nin', parsed.nin]);
-        if (parsed.card_number) extractedEntries.push(['id_number', parsed.card_number]);
         if (parsed.sex) extractedEntries.push(['sex', parsed.sex]);
         if (parsed.date_of_birth) extractedEntries.push(['date_of_birth', parsed.date_of_birth]);
         if (parsed.age) extractedEntries.push(['age', parsed.age]);
         if (parsed.name) extractedEntries.push(['name', parsed.name]);
         if (parsed.nationality) extractedEntries.push(['nationality', parsed.nationality]);
 
-        if (parsed.foundCount === 0 && !parsed.expiry_date) {
-          setOcrNotice('Could not read the ID. Please type the details.');
+        if (extractedEntries.length === 0) {
           return;
         }
 
@@ -292,13 +277,10 @@ export function ResidentFormView({
             return next;
           });
           setIdDetailsChecked(false);
-        } else if (parsed.foundCount === 0) {
-          setOcrNotice('Could not read the ID. Please type the details.');
         }
       } else {
         const parsed = parseIdBackText(rawText);
         if (parsed.foundCount === 0) {
-          setOcrNotice('Could not read the ID. Please type the details.');
           return;
         }
 
@@ -334,9 +316,7 @@ export function ResidentFormView({
         }
       }
     } catch {
-      if (ocrRunIdRef.current === runId) {
-        setOcrNotice('Could not read the ID. Please type the details.');
-      }
+      // Silently ignore unreadable photos or non-national IDs
     } finally {
       if (ocrRunIdRef.current === runId) {
         setReadingSide(null);
@@ -355,8 +335,6 @@ export function ResidentFormView({
     setErrorMessage(null);
     setSavedNotice(false);
 
-    const ocrAllowed = isOcrSupportedIdType(valuesRef.current.id_type);
-
     const preview = URL.createObjectURL(file);
     if (kind === 'photo') {
       if (photoPreviewUrl) URL.revokeObjectURL(photoPreviewUrl);
@@ -366,18 +344,12 @@ export function ResidentFormView({
       if (nidFrontPreviewUrl) URL.revokeObjectURL(nidFrontPreviewUrl);
       setNidFrontPreviewUrl(preview);
       setUploadingNidFront(true);
-      // Only run Tesseract OCR for National ID or Old National ID
-      if (ocrAllowed) {
-        void runIdOcr(file, 'front');
-      }
+      void runIdOcr(file, 'front');
     } else {
       if (nidBackPreviewUrl) URL.revokeObjectURL(nidBackPreviewUrl);
       setNidBackPreviewUrl(preview);
       setUploadingNidBack(true);
-      // Only run Tesseract OCR for National ID or Old National ID
-      if (ocrAllowed) {
-        void runIdOcr(file, 'back');
-      }
+      void runIdOcr(file, 'back');
     }
 
     try {
@@ -402,8 +374,8 @@ export function ResidentFormView({
         kind === 'photo'
           ? 'Photo upload failed'
           : kind === 'nid_front'
-          ? 'ID Card (Front) upload failed'
-          : 'ID Card (Back) upload failed';
+          ? 'ID Front upload failed'
+          : 'ID Back upload failed';
       setErrorMessage(
         `${label}: ${err instanceof Error ? err.message : 'Please check your connection and try again.'}`
       );
@@ -425,24 +397,12 @@ export function ResidentFormView({
         ocrRunIdRef.current++;
         setReadingSide(null);
         setOcrProgress(0);
-        setOcrNotice(null);
         setIdExpiredDate(null);
       }
       return next;
     });
     if (errorMessage) setErrorMessage(null);
     if (savedNotice) setSavedNotice(false);
-  }
-
-  function handleIdTypeChange(nextType: string) {
-    updateField('id_type', nextType);
-    if (!isOcrSupportedIdType(nextType)) {
-      ocrRunIdRef.current++;
-      setReadingSide(null);
-      setOcrProgress(0);
-      setOcrNotice(null);
-      setIdExpiredDate(null);
-    }
   }
 
   function handleResetNew() {
@@ -459,7 +419,6 @@ export function ResidentFormView({
     setNoIdCard(false);
     setReadingSide(null);
     setOcrProgress(0);
-    setOcrNotice(null);
     setIdExpiredDate(null);
     setAutoFilledFields(new Set());
     setIdDetailsChecked(false);
@@ -489,9 +448,7 @@ export function ResidentFormView({
     }
 
     if (!isEditing && !noIdCard && !values.nid_front_file_id) {
-      setErrorMessage(
-        'Please upload the ID Card (Front) photo, or tick "Resident has no ID card".'
-      );
+      setErrorMessage('Please upload the ID Front photo, or tick "Resident has no ID card".');
       return;
     }
 
@@ -513,8 +470,6 @@ export function ResidentFormView({
         noIdCard
           ? {
               ...values,
-              id_type: '',
-              id_number: '',
               nid_front_file_id: '',
               nid_back_file_id: '',
             }
@@ -703,41 +658,6 @@ export function ResidentFormView({
             <span>Resident has no ID card</span>
           </button>
 
-          {/* ID Type & ID Number (hidden when no ID card) */}
-          {!noIdCard && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label htmlFor="id_type" className={labelClass}>
-                  ID Type
-                </label>
-                <select
-                  id="id_type"
-                  value={values.id_type}
-                  onChange={(e) => handleIdTypeChange(e.target.value)}
-                  className={inputClass}
-                >
-                  <option value="">Select ID type</option>
-                  {ID_TYPE_OPTIONS.map((option) => (
-                    <option key={option} value={option}>
-                      {option}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                {renderLabel('id_number', 'ID Number', 'id_number')}
-                <input
-                  id="id_number"
-                  type="text"
-                  value={values.id_number}
-                  onChange={(e) => updateField('id_number', e.target.value)}
-                  placeholder="Card / document number"
-                  className={getInputClass('id_number', true)}
-                />
-              </div>
-            </div>
-          )}
-
           <div
             className={`grid grid-cols-1 gap-6 ${
               noIdCard ? 'md:grid-cols-1 max-w-sm' : 'md:grid-cols-3'
@@ -796,17 +716,17 @@ export function ResidentFormView({
               </div>
             </div>
 
-            {/* ID Card (Front) Upload */}
+            {/* ID Front Upload */}
             {!noIdCard && (
               <div className="flex flex-col gap-3">
                 <span className="text-sm font-semibold text-[#18201D]">
-                  ID Card (Front){!isEditing ? ' *' : ''}
+                  ID Front{!isEditing ? ' *' : ''}
                 </span>
                 <TelegramImage
                   fileId={values.nid_front_file_id}
                   localPreviewUrl={nidFrontPreviewUrl}
-                  alt="ID card front"
-                  emptyLabel="No front ID photo uploaded"
+                  alt="ID front"
+                  emptyLabel="No ID Front uploaded"
                   fit="contain"
                   className="w-full h-48 rounded-xl"
                 />
@@ -841,10 +761,11 @@ export function ResidentFormView({
                   {(values.nid_front_file_id || nidFrontPreviewUrl) && !uploadingNidFront && (
                     <button
                       type="button"
-                      aria-label="Remove ID card front"
+                      aria-label="Remove ID Front"
                       onClick={() => {
                         if (nidFrontPreviewUrl) URL.revokeObjectURL(nidFrontPreviewUrl);
                         setNidFrontPreviewUrl(null);
+                        setIdExpiredDate(null);
                         updateField('nid_front_file_id', '', { fromUser: false });
                       }}
                       className="min-h-[48px] min-w-[48px] flex items-center justify-center rounded-xl border border-[#FECACA] bg-[#FEF2F2] text-[#991B1B] hover:bg-[#FEE2E2] cursor-pointer"
@@ -859,17 +780,17 @@ export function ResidentFormView({
               </div>
             )}
 
-            {/* ID Card (Back) Upload — Optional */}
+            {/* ID Back Upload — Optional */}
             {!noIdCard && (
               <div className="flex flex-col gap-3">
                 <span className="text-sm font-semibold text-[#18201D]">
-                  ID Card (Back) <span className="font-normal text-[#55605B]">(Optional)</span>
+                  ID Back <span className="font-normal text-[#55605B]">(Optional)</span>
                 </span>
                 <TelegramImage
                   fileId={values.nid_back_file_id}
                   localPreviewUrl={nidBackPreviewUrl}
-                  alt="ID card back"
-                  emptyLabel="No back ID photo uploaded"
+                  alt="ID back"
+                  emptyLabel="No ID Back uploaded"
                   fit="contain"
                   className="w-full h-48 rounded-xl"
                 />
@@ -904,7 +825,7 @@ export function ResidentFormView({
                   {(values.nid_back_file_id || nidBackPreviewUrl) && !uploadingNidBack && (
                     <button
                       type="button"
-                      aria-label="Remove ID card back"
+                      aria-label="Remove ID Back"
                       onClick={() => {
                         if (nidBackPreviewUrl) URL.revokeObjectURL(nidBackPreviewUrl);
                         setNidBackPreviewUrl(null);
@@ -948,19 +869,8 @@ export function ResidentFormView({
           {/* Neutral Expired ID Note (never blocks saving) */}
           {!noIdCard && idExpiredDate && (
             <p className="text-xs sm:text-sm text-[#55605B]">
-              ID expired on {formatIdExpiryDate(idExpiredDate)}. Update when the new one arrives.
+              ID expired on {formatIdExpiryDate(idExpiredDate)}
             </p>
-          )}
-
-          {/* OCR Could Not Read Notice */}
-          {!noIdCard && ocrNotice && !readingSide && (
-            <div
-              role="status"
-              className="flex items-start gap-3 rounded-xl bg-[#FEF3C7] border border-[#FCD34D] px-4 py-3.5 text-sm font-medium text-[#92400E]"
-            >
-              <AlertCircle className="w-5 h-5 shrink-0 mt-0.5" />
-              <span>{ocrNotice}</span>
-            </div>
           )}
 
           {/* Auto-filled Verification Banner (shown only when something was auto-filled) */}

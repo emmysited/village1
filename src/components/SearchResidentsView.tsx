@@ -101,7 +101,7 @@ export function SearchResidentsView({
       if (cleaned.length > 0) {
         const escaped = cleaned.replace(/[,()]/g, ' ').trim();
         request = request.or(
-          `name.ilike.%${escaped}%,nin.ilike.%${escaped}%,id_number.ilike.%${escaped}%,vlg_card_no.ilike.%${escaped}%,village.ilike.%${escaped}%`
+          `name.ilike.%${escaped}%,nin.ilike.%${escaped}%,vlg_card_no.ilike.%${escaped}%,village.ilike.%${escaped}%`
         );
       }
 
@@ -189,9 +189,6 @@ export function SearchResidentsView({
               <p className="text-sm text-[#55605B] mt-1 font-mono">
                 {[
                   selectedResident.vlg_card_no ? `Card: ${selectedResident.vlg_card_no}` : null,
-                  selectedResident.id_number
-                    ? `${selectedResident.id_type || 'ID'}: ${selectedResident.id_number}`
-                    : selectedResident.id_type || null,
                   selectedResident.nin ? `NIN: ${selectedResident.nin}` : null,
                   selectedResident.village || null,
                 ]
@@ -280,16 +277,9 @@ export function SearchResidentsView({
                       Photo &amp; ID
                     </h2>
                     <p className="text-xs sm:text-sm text-[#55605B] mt-0.5">
-                      {selectedResident.id_type || selectedResident.id_number
-                        ? [
-                            selectedResident.id_type || 'ID Card',
-                            selectedResident.id_number ? `No. ${selectedResident.id_number}` : null,
-                          ]
-                            .filter(Boolean)
-                            .join(' · ')
-                        : selectedResident.nid_front_file_id || selectedResident.nid_back_file_id
-                        ? 'ID Card on file'
-                        : 'No ID card on file'}
+                      {selectedResident.nid_front_file_id || selectedResident.nid_back_file_id
+                        ? 'ID photo on file'
+                        : 'No ID photo on file'}
                     </p>
                   </div>
                   {!isReadOnly && (
@@ -318,11 +308,7 @@ export function SearchResidentsView({
                   </div>
                   <div>
                     <div className="flex items-center justify-between gap-2 mb-2">
-                      <p className="text-xs font-semibold text-[#55605B]">
-                        {selectedResident.id_type
-                          ? `${selectedResident.id_type} (Front)`
-                          : 'ID Card (Front)'}
-                      </p>
+                      <p className="text-xs font-semibold text-[#55605B]">ID Front</p>
                       {selectedResident.nid_front_file_id && (
                         <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#14532D]">
                           <ZoomIn className="w-3.5 h-3.5" />
@@ -336,18 +322,16 @@ export function SearchResidentsView({
                         onClick={() =>
                           setEnlargedImage({
                             fileId: selectedResident.nid_front_file_id!,
-                            title: `${selectedResident.name} — ${
-                              selectedResident.id_type || 'ID Card'
-                            } (Front)`,
+                            title: `${selectedResident.name} — ID Front`,
                           })
                         }
-                        aria-label="Enlarge ID Card Front image"
+                        aria-label="Enlarge ID Front image"
                         className="w-full rounded-xl focus:outline-none focus:ring-2 focus:ring-[#14532D] cursor-zoom-in block"
                       >
                         <TelegramImage
                           fileId={selectedResident.nid_front_file_id}
-                          alt={`${selectedResident.name} ID card front`}
-                          emptyLabel="No front ID saved"
+                          alt={`${selectedResident.name} ID front`}
+                          emptyLabel="No ID Front saved"
                           fit="contain"
                           className="w-full h-56 rounded-xl"
                         />
@@ -355,8 +339,8 @@ export function SearchResidentsView({
                     ) : (
                       <TelegramImage
                         fileId={null}
-                        alt={`${selectedResident.name} ID card front`}
-                        emptyLabel="No front ID saved"
+                        alt={`${selectedResident.name} ID front`}
+                        emptyLabel="No ID Front saved"
                         fit="contain"
                         className="w-full h-56 rounded-xl"
                       />
@@ -364,11 +348,7 @@ export function SearchResidentsView({
                   </div>
                   <div>
                     <div className="flex items-center justify-between gap-2 mb-2">
-                      <p className="text-xs font-semibold text-[#55605B]">
-                        {selectedResident.id_type
-                          ? `${selectedResident.id_type} (Back)`
-                          : 'ID Card (Back)'}
-                      </p>
+                      <p className="text-xs font-semibold text-[#55605B]">ID Back</p>
                       {selectedResident.nid_back_file_id && (
                         <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#14532D]">
                           <ZoomIn className="w-3.5 h-3.5" />
@@ -382,18 +362,16 @@ export function SearchResidentsView({
                         onClick={() =>
                           setEnlargedImage({
                             fileId: selectedResident.nid_back_file_id!,
-                            title: `${selectedResident.name} — ${
-                              selectedResident.id_type || 'ID Card'
-                            } (Back)`,
+                            title: `${selectedResident.name} — ID Back`,
                           })
                         }
-                        aria-label="Enlarge ID Card Back image"
+                        aria-label="Enlarge ID Back image"
                         className="w-full rounded-xl focus:outline-none focus:ring-2 focus:ring-[#14532D] cursor-zoom-in block"
                       >
                         <TelegramImage
                           fileId={selectedResident.nid_back_file_id}
-                          alt={`${selectedResident.name} ID card back`}
-                          emptyLabel="No back ID saved"
+                          alt={`${selectedResident.name} ID back`}
+                          emptyLabel="No ID Back saved"
                           fit="contain"
                           className="w-full h-56 rounded-xl"
                         />
@@ -401,8 +379,8 @@ export function SearchResidentsView({
                     ) : (
                       <TelegramImage
                         fileId={null}
-                        alt={`${selectedResident.name} ID card back`}
-                        emptyLabel="No back ID saved"
+                        alt={`${selectedResident.name} ID back`}
+                        emptyLabel="No ID Back saved"
                         fit="contain"
                         className="w-full h-56 rounded-xl"
                       />
@@ -422,8 +400,6 @@ export function SearchResidentsView({
                   <DetailRow label="Sex" value={selectedResident.sex} />
                   <DetailRow label="Age" value={selectedResident.age} mono />
                   <DetailRow label="Date of Birth" value={selectedResident.date_of_birth} mono />
-                  <DetailRow label="ID Type" value={selectedResident.id_type} />
-                  <DetailRow label="ID Number" value={selectedResident.id_number} mono />
                   <DetailRow label="NIN" value={selectedResident.nin} mono />
                   <DetailRow label="Tel" value={selectedResident.tel} mono />
                   <DetailRow label="Nationality" value={selectedResident.nationality} />

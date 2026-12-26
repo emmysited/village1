@@ -135,11 +135,9 @@ export function PaperRegisterPrint({
             <PrintField label="Date of Birth" value={resident.date_of_birth} mono className="col-span-2 border-t-0 border-l-0" />
             <PrintField label="Age" value={resident.age} mono className="col-span-1 border-t-0 border-l-0" />
             <PrintField label="Nationality" value={resident.nationality} className="col-span-3 border-t-0 border-l-0 border-r-0" />
-            <PrintField label="NIN" value={resident.nin} mono className="col-span-2 border-t-0 border-l-0" />
-            <PrintField label="ID Type" value={resident.id_type} className="col-span-2 border-t-0 border-l-0" />
-            <PrintField label="ID Number" value={resident.id_number} mono className="col-span-2 border-t-0 border-l-0 border-r-0" />
-            <PrintField label="Religion" value={resident.religion} className="col-span-3 border-t-0 border-l-0 border-b-0" />
-            <PrintField label="Telephone (Tel)" value={resident.tel} mono className="col-span-3 border-t-0 border-l-0 border-r-0 border-b-0" />
+            <PrintField label="NIN" value={resident.nin} mono className="col-span-2 border-t-0 border-l-0 border-b-0" />
+            <PrintField label="Religion" value={resident.religion} className="col-span-2 border-t-0 border-l-0 border-b-0" />
+            <PrintField label="Telephone (Tel)" value={resident.tel} mono className="col-span-2 border-t-0 border-l-0 border-r-0 border-b-0" />
           </div>
         </div>
 
@@ -254,29 +252,29 @@ export function PaperRegisterPrint({
       {includeIdPhotos && (
         <div className="mb-3">
           <div className="bg-black text-white text-[9.5px] font-bold uppercase tracking-wider px-2 py-1">
-            H. ID Card Photos
+            H. ID Photos
           </div>
           <div className="grid grid-cols-2 border-l border-r border-b border-black">
             <div className="p-2 border-r border-black flex flex-col items-center">
               <div className="text-[8px] font-bold uppercase tracking-wider text-black/75 mb-1">
-                {resident.id_type ? `${resident.id_type} (Front)` : 'ID Card (Front)'}
+                ID Front
               </div>
               <TelegramImage
                 fileId={resident.nid_front_file_id}
-                alt="ID card front"
-                emptyLabel="No Front ID"
+                alt="ID front"
+                emptyLabel="No ID Front"
                 fit="contain"
                 className="w-full h-[130px] border-0"
               />
             </div>
             <div className="p-2 flex flex-col items-center">
               <div className="text-[8px] font-bold uppercase tracking-wider text-black/75 mb-1">
-                {resident.id_type ? `${resident.id_type} (Back)` : 'ID Card (Back)'}
+                ID Back
               </div>
               <TelegramImage
                 fileId={resident.nid_back_file_id}
-                alt="ID card back"
-                emptyLabel="No Back ID"
+                alt="ID back"
+                emptyLabel="No ID Back"
                 fit="contain"
                 className="w-full h-[130px] border-0"
               />
